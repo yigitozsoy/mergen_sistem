@@ -1,6 +1,6 @@
 """Ortak küçük arayüz parçaları."""
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QPushButton, QToolButton
+from PyQt6.QtWidgets import QLabel, QPushButton, QToolButton
 
 from ..theme import theme
 
@@ -29,3 +29,19 @@ class Chip(QPushButton):
         self.setCheckable(checkable)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+
+class IconLabel(QLabel):
+    """Temaya duyarlı küçük simge (kart / grup başlıklarında)."""
+
+    def __init__(self, name, size=18, role="text2", parent=None):
+        super().__init__(parent)
+        self._spec = (name, size, role)
+        self.setFixedSize(size, size)
+
+        def _apply(w):
+            from .. import icons
+            from ..theme import color
+            n, sz, r = w._spec
+            w.setPixmap(icons.pixmap(n, color(r), sz))
+        theme.bind(self, _apply)

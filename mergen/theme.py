@@ -239,6 +239,14 @@ QToolButton#NavBtn:checked {{ background: {c['surface']}; font-weight: 600; }}
 #PerfTile[selected="true"] {{ background: {c['surface']}; }}
 #TileTitle {{ font-size: 14px; font-weight: 600; }}
 #StatValue {{ font-size: 17px; font-weight: 500; }}
+QTreeView, QListView, QTableView {{
+    background: transparent; color: {c['text']}; border: none;
+    selection-background-color: {c['selected']}; selection-color: {c['text']};
+}}
+QHeaderView::section {{
+    background: transparent; color: {c['text2']}; border: none; border-bottom: 1px solid {c['divider']};
+    padding: 2px 6px;
+}}
 QTreeView#DataView {{
     background: transparent; color: {c['text']}; border: none; font-size: 13px;
     selection-background-color: {c['selected']}; selection-color: {c['text']}; outline: 0;
@@ -246,12 +254,18 @@ QTreeView#DataView {{
 QTreeView#DataView::item {{ padding: 3px 4px; border: none; }}
 QTreeView#DataView::item:hover {{ background: {c['hover']}; }}
 QTreeView#DataView::item:selected {{ background: {c['selected']}; color: {c['text']}; }}
+QTreeView#DataView QHeaderView {{ background: transparent; border: none; }}
 QTreeView#DataView QHeaderView::section {{
     background: transparent; color: {c['text2']}; border: none; border-bottom: 1px solid {c['divider']};
     border-right: 1px solid {c['divider']}; padding: 2px 6px; font-size: 12px;
 }}
 QTreeView#DataView QHeaderView::section:hover {{ background: {c['hover']}; }}
 
+QPushButton {{
+    background: {c['surface']}; color: {c['text']}; border: none; border-radius: 16px;
+    padding: 6px 14px; font-weight: 500;
+}}
+QPushButton:hover {{ background: {c['surface_hover']}; }}
 QPushButton#Chip {{
     background: {c['surface']}; color: {c['text']}; border: none;
     border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 500;
@@ -268,6 +282,12 @@ QPushButton#Primary {{
     border-radius: 18px; padding: 0px 18px; min-height: 36px; font-weight: 600;
 }}
 QPushButton#Primary:hover {{ background: {'#d9d9d9' if dark else '#272727'}; }}
+QPushButton:disabled, QPushButton#Chip:disabled, QPushButton#Pill:disabled {{ color: {c['text3']}; }}
+QPushButton#Primary:disabled {{ background: {c['surface']}; color: {c['text3']}; }}
+QPlainTextEdit, QTextEdit {{
+    background: {c['input_bg']}; color: {c['text']}; border: 1px solid {c['input_border']};
+    border-radius: 8px; padding: 6px; selection-background-color: #3ea6ff;
+}}
 
 QLineEdit, QSpinBox, QComboBox {{
     background: {c['input_bg']}; color: {c['text']};
@@ -282,6 +302,11 @@ QComboBox QAbstractItemView {{
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 4px; border: 2px solid {c['text3']}; }}
 QCheckBox::indicator:checked {{ background: {acc}; border-color: {acc}; }}
+QCheckBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{ color: {c['text3']}; }}
+QCheckBox::indicator:disabled {{ border-color: {c['divider']}; }}
+QTreeView#DataView::indicator {{ width: 14px; height: 14px; border-radius: 3px; border: 2px solid {c['text3']}; }}
+QTreeView#DataView::indicator:checked {{ background: {acc}; border-color: {acc}; }}
+QTreeView#DataView QComboBox {{ padding: 0 8px; min-height: 0; }}
 QSlider::groove:horizontal {{ background: {c['surface']}; height: 4px; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {acc}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {c['text']}; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }}
@@ -313,6 +338,7 @@ QDialog QPushButton {{
     padding: 7px 16px; font-weight: 500; min-width: 64px;
 }}
 QDialog QPushButton:hover {{ background: {c['surface_hover']}; }}
+QDialog QPushButton:disabled {{ color: {c['text3']}; }}
 """
 
 

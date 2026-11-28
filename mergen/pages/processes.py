@@ -8,15 +8,15 @@ import datetime
 import os
 import subprocess
 from ctypes import wintypes
-from urllib.parse import quote
 
 import psutil
-from PyQt6.QtCore import (QAbstractItemModel, QFileInfo, QModelIndex, QSortFilterProxyModel, Qt, QUrl)
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QIcon
+from PyQt6.QtCore import QAbstractItemModel, QFileInfo, QModelIndex, QSortFilterProxyModel, Qt
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileIconProvider, QGridLayout,
                              QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton,
                              QStyledItemDelegate, QTreeView, QVBoxLayout)
 
+from .. import actions
 from ..collect.procs import PRIORITY_CLASS
 from ..config import log_error, prefs
 from ..i18n import is_tr, t
@@ -592,8 +592,9 @@ class ProcessesPage(Page):
         a = m.addAction(t("properties"))
         a.setEnabled(bool(r.get("exe")))
         a.triggered.connect(lambda: self.properties(r))
+        m.addAction(t("pd_details")).triggered.connect(lambda: self.details(r))
         m.addAction(t("search_online")).triggered.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://www.bing.com/search?q=" + quote(r["name"]))))
+            lambda: actions.search_online(r["name"]))
         cm = m.addMenu(t("copy"))
         for key, val in (("col_name", r["name"]), ("col_pid", str(r["pid"])), ("col_exe", r.get("exe")),
                          ("col_cmd", r.get("cmd"))):
@@ -677,6 +678,11 @@ class ProcessesPage(Page):
         exe = r.get("exe")
         if exe and os.path.exists(exe):
             subprocess.Popen(["explorer.exe", "/select,", os.path.normpath(exe)])
+
+    def details(self, r):
+        """Bağlantılar, modüller (imzalı mı), açık dosyalar — salt okunur pencere."""
+        from .procdetail import ProcDetailDialog
+        ProcDetailDialog(self, r).exec()
 
     def properties(self, r):
         exe = r.get("exe")

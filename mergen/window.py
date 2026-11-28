@@ -2,7 +2,7 @@
 import ctypes
 from ctypes import wintypes
 
-from PyQt6.QtCore import QByteArray, QEvent, QSize, Qt, QTimer
+from PyQt6.QtCore import QByteArray, QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QCursor, QIcon
 from PyQt6.QtWidgets import (QButtonGroup, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QStackedWidget,
                              QToolButton, QVBoxLayout, QWidget)
@@ -47,6 +47,10 @@ class NavButton(QToolButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         theme.icon(self, icon_name, "text", 22)
+
+
+class _UpdBridge(QObject):
+    done = pyqtSignal(object)
 
 
 class MainWindow(QMainWindow):
@@ -194,6 +198,18 @@ class MainWindow(QMainWindow):
             a.setActionGroup(g3)
             a.triggered.connect(lambda _c=False, x=code: self.set_language(x))
         m.addSeparator()
+        from . import tray
+        ctl = tray.controller()
+        if ctl is not None:
+            for key, on, fn in (("tray_temp", ctl.tray_on(), ctl.set_tray), ("tray_overlay", ctl.overlay_on(),
+                                                                             ctl.set_overlay)):
+                a = m.addAction(t(key))
+                a.setCheckable(True)
+                a.setChecked(on)
+                a.setEnabled(not (key == "tray_temp" and ctl.force_tray))
+                a.toggled.connect(fn)
+            m.addSeparator()
+        m.addAction(t("check_updates")).triggered.connect(self.check_updates)
         m.addAction(t("about")).triggered.connect(self.show_about)
         return m
 
@@ -207,6 +223,38 @@ class MainWindow(QMainWindow):
             return
         prefs.set("language", code)
         QMessageBox.information(self, "mergen", t("lang_restart"))
+
+    def check_updates(self):
+        """mergen'in yeni sürümü var mı (GitHub Releases, kimliksiz, yalnızca istenince). Ailenin otomatik
+        güncelleme denetimi tamga'da; tamga kuruluysa güncelleme oradan yapılır."""
+        import threading
+        from .collect import updates
+        if getattr(self, "_upd_bridge", None) is None:
+            self._upd_bridge = _UpdBridge()
+            self._upd_bridge.done.connect(self._updates_checked)
+        threading.Thread(target=lambda: self._upd_bridge.done.emit(updates.latest_self()), daemon=True,
+                         name="mergen-update").start()
+
+    def _updates_checked(self, info):
+        from . import actions
+        from .collect import updates
+        if info.get("error"):
+            QMessageBox.information(self, "mergen", t("upd_self_err_" + info["error"]))
+            return
+        if not updates.newer(info.get("version"), __version__):
+            QMessageBox.information(self, "mergen", t("upd_self_none", v=__version__))
+            return
+        box = QMessageBox(QMessageBox.Icon.Information, "mergen",
+                          t("upd_self_new", v=info["version"], cur=__version__), parent=self)
+        b_tamga = box.addButton(t("upd_self_tamga"), QMessageBox.ButtonRole.AcceptRole) \
+            if updates.tamga_exe() else None
+        b_page = box.addButton(t("upd_self_page"), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(t("cancel"), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if b_tamga is not None and box.clickedButton() is b_tamga:
+            updates.open_tamga()
+        elif box.clickedButton() is b_page:
+            actions.open_url(info["page"])
 
     def show_about(self):
         QMessageBox.about(self, t("about"), t("about_text", v=__version__))
@@ -229,6 +277,14 @@ class MainWindow(QMainWindow):
         if not ok:
             self.resize(QSize(1180, 760))
 
+    def on_hide_to_tray(self):
+        """Tepsiye iniyor: kapanıştaki gibi sayfa canlı güncellemeyi bırakır, konum kaydedilir."""
+        if self.current in self.pages:
+            self.pages[self.current].on_hidden()
+        self._in_tray = True
+        prefs.update({"window_geometry": bytes(self.saveGeometry().toHex()).decode(),
+                      "window_maximized": self.isMaximized()})
+
     def closeEvent(self, e):
         if self.current in self.pages:
             self.pages[self.current].on_hidden()
@@ -244,6 +300,10 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, e):
         super().showEvent(e)
+        if getattr(self, "_in_tray", False):
+            self._in_tray = False
+            if self.current in self.pages:
+                self.pages[self.current].on_shown()
         self._apply_native_frame()
         self._apply_corners()
 

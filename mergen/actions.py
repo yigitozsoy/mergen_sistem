@@ -58,6 +58,20 @@ def run_elevated(exe, params, wait=True):
     return shell_execute(exe, params, verb="runas", show=0, wait=wait)
 
 
+def helper_or_elevated(req, fallback):
+    """Önce yükseltilmiş mergen-helper'ın tipli komutu (UAC'sız, görev varsa), yoksa fallback() (tek seferlik UAC).
+    Dönüş run_elevated ile aynı biçim: (başarılı mı, açıklama)."""
+    try:
+        from .helper_client import command
+        r = command(req)
+    except Exception as e:
+        log_error(f"helper command {req.get('cmd')}: {e!r}")
+        r = None
+    if r is None:
+        return fallback()
+    return bool(r["ok"]), r.get("error") or 0
+
+
 def powershell_elevated(command):
     ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\WindowsPowerShell\v1.0\powershell.exe")
     return run_elevated(ps, f'-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "{command}"')
@@ -110,8 +124,73 @@ def show_in_regedit(path):
         return False
 
 
+def default_browser_command(scheme="https"):
+    r"""Kullanıcının seçtiği varsayılan tarayıcının komut satırı ("…chrome.exe" --single-argument %1) ya da None.
+    AssocQueryStringW, Ayarlar › Varsayılan uygulamalar'daki seçimi (UserChoice) çözer; HKCR\https\shell\open
+    anahtarı ise çoğu sistemde hâlâ Edge'i gösterir — ona doğrudan bakan araçlar bu yüzden Edge açar."""
+    try:
+        n = wintypes.DWORD(2048)
+        buf = ctypes.create_unicode_buffer(2048)
+        # ASSOCF_NOTRUNCATE | ASSOCF_INIT_IGNOREUNKNOWN = 0x20 | 0x400; ASSOCSTR_COMMAND = 1
+        if ctypes.windll.shlwapi.AssocQueryStringW(0x420, 1, scheme, "open", buf, ctypes.byref(n)) == 0:
+            return buf.value or None
+    except OSError:
+        pass
+    return None
+
+
+def _split_command(cmd, url):
+    """Ayrıştırılmış komut satırı ve URL → argv. %1 / %L yoksa URL sona eklenir."""
+    import shlex
+    try:
+        argv = shlex.split(cmd, posix=False)
+    except ValueError:
+        return None
+    argv = [a.strip('"') for a in argv]
+    if not argv or not os.path.isfile(argv[0]):
+        return None
+    out, used = [argv[0]], False
+    for a in argv[1:]:
+        if a in ("%1", "%l", "%L", "%*"):
+            if not used:
+                out.append(url)
+                used = True
+        elif "%1" in a:
+            out.append(a.replace("%1", url))
+            used = True
+        else:
+            out.append(a)
+    if not used:
+        out.append(url)
+    return out
+
+
+def open_url(url):
+    """Web bağlantısını kullanıcının varsayılan tarayıcısında açar (Edge'e zorlamaz); ms-settings:, mailto: gibi
+    diğer şemalar Windows'a bırakılır. Hiçbir şey indirilmez. Dönüş: açıldı mı."""
+    url = str(url or "").strip()
+    if not url:
+        return False
+    scheme = url.split(":", 1)[0].lower()
+    if scheme in ("http", "https"):
+        cmd = default_browser_command(scheme)
+        argv = _split_command(cmd, url) if cmd else None
+        if argv:
+            try:
+                subprocess.Popen(argv, close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+                return True
+            except OSError as e:
+                log_error(f"open_url {argv[0]}: {e!r}")
+    try:
+        return bool(QDesktopServices.openUrl(QUrl(url)))
+    except Exception as e:
+        log_error(f"open_url: {e!r}")
+        return False
+
+
 def search_online(text):
-    QDesktopServices.openUrl(QUrl("https://www.bing.com/search?q=" + quote(str(text))))
+    """Genel web araması varsayılan tarayıcıda (Bing yerine Google: Bing bağlantıları Edge'e yönlendirmeye eğilimli)."""
+    return open_url("https://www.google.com/search?q=" + quote(str(text)))
 
 
 def copy(text):

@@ -7,8 +7,9 @@
 //   istemci -> {"cmd":"info"}                                      => {"type":"info", ...}
 //   istemci -> {"cmd":"subscribe","interval":1000,"groups":[...]}  => saniyede bir {"type":"sensors", ...}
 //   istemci -> {"cmd":"unsubscribe"} | {"cmd":"snapshot"} | {"cmd":"bye"} | {"cmd":"quit"}
+//   istemci -> {"cmd":"service"|"startup_approved"|"task_enable", ...}  => {"type":"result","id":..,"ok":..}
 // Yalnızca bu bilinen komutlar kabul edilir; rastgele komut / betik çalıştıran bir kapı YOKTUR. Yazma komutları
-// (fan, güç modu) sonraki aşamalarda, her biri ayrı ve tipli olarak eklenecek.
+// tipli ve beyaz listeli (servis adı / anahtar / görev adı doğrulanır), yalnızca yönetici olarak çalışırken.
 //
 // Ömür: hiç istemci bağlanmazsa 60 sn, son istemci ayrıldıktan 15 sn sonra kendiliğinden kapanır.
 
@@ -24,7 +25,7 @@ namespace Mergen.Helper;
 
 internal static class Program
 {
-    const string Version = "0.1.0";
+    const string Version = "0.2.0";
     static readonly object Lock = new();
     static Computer? _computer;
     static string _groupsKey = "";
@@ -159,6 +160,11 @@ internal static class Program
                         Quit.Cancel();
                         pipe.Disconnect();
                         break;
+                    case "service":
+                    case "startup_approved":
+                    case "task_enable":
+                        await Send(Write(cmd, msg!));
+                        break;
                     default:
                         await Send(new JsonObject { ["type"] = "error", ["error"] = "unknown command" });
                         break;
@@ -173,6 +179,118 @@ internal static class Program
             pipe.Dispose();
             lock (Lock) { _clients--; _lastClientLeft = DateTime.UtcNow; }
         }
+    }
+
+    // ---- tipli yazma komutları (yalnızca bunlar; her biri argümanlarını kendisi doğrular)
+    //   {"cmd":"service","id":n,"name":"Spooler","op":"start|stop|restart"}
+    //   {"cmd":"startup_approved","id":n,"sub":"Run|Run32|StartupFolder","name":"...","enabled":true}  (HKLM)
+    //   {"cmd":"task_enable","id":n,"task":"\\Klasör\\Görev","enabled":true}
+    // Yanıt: {"type":"result","id":n,"ok":bool,"error":"..."}
+    const string Approved = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
+    static readonly System.Text.RegularExpressions.Regex ServiceName = new(@"^[A-Za-z0-9_.\-$ ]{1,256}$");
+    static readonly System.Text.RegularExpressions.Regex TaskName = new(@"^\\[^""<>|\r\n\t\0]{1,512}$");
+
+    // Güvenlik / denetim servisleri kanal üzerinden durdurulamaz (kanal kullanıcının yükseltilmemiş süreçlerine açık;
+    // bu servisler yalnızca Windows'un kendi araçlarıyla, UAC'la durdurulabilsin).
+    static readonly HashSet<string> Protected = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "WinDefend", "WdNisSvc", "WdFilter", "Sense", "SecurityHealthService", "wscsvc", "mpssvc", "BFE", "EventLog",
+        "CryptSvc", "SamSs", "LSM", "RpcSs", "RpcEptMapper", "DcomLaunch", "Schedule", "Winmgmt", "AppIDSvc",
+        "TrustedInstaller", "msiserver", "gpsvc", "Netlogon", "KeyIso", "VaultSvc", "mergen-helper",
+    };
+
+    static JsonObject Write(string cmd, JsonObject msg)
+    {
+        var res = new JsonObject { ["type"] = "result", ["id"] = msg["id"]?.DeepClone(), ["cmd"] = cmd };
+        try
+        {
+            if (!IsAdmin()) throw new InvalidOperationException("not elevated");
+            switch (cmd)
+            {
+                case "service":
+                {
+                    var name = msg["name"]?.GetValue<string>() ?? "";
+                    var op = msg["op"]?.GetValue<string>() ?? "";
+                    if (!ServiceName.IsMatch(name)) throw new ArgumentException("bad service name");
+                    if (op is not ("start" or "stop" or "restart")) throw new ArgumentException("bad op");
+                    if (op != "start" && Protected.Contains(name)) throw new ArgumentException("protected service");
+                    if (op is "stop" or "restart") Sc("stop", name, allowNotRunning: true);
+                    if (op is "start" or "restart")
+                    {
+                        if (op == "restart") WaitStopped(name);
+                        Sc("start", name, allowNotRunning: false);
+                    }
+                    break;
+                }
+                case "startup_approved":
+                {
+                    var sub = msg["sub"]?.GetValue<string>() ?? "";
+                    var name = msg["name"]?.GetValue<string>() ?? "";
+                    var on = msg["enabled"]?.GetValue<bool>() ?? true;
+                    if (sub is not ("Run" or "Run32" or "StartupFolder")) throw new ArgumentException("bad key");
+                    if (name.Length is 0 or > 260 || name.Any(char.IsControl)) throw new ArgumentException("bad name");
+                    var data = new byte[12];
+                    data[0] = (byte)(on ? 2 : 3);
+                    if (!on) BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(data, 4);
+                    using var k = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(Approved + sub, true);
+                    k.SetValue(name, data, Microsoft.Win32.RegistryValueKind.Binary);
+                    break;
+                }
+                case "task_enable":
+                {
+                    var task = msg["task"]?.GetValue<string>() ?? "";
+                    var on = msg["enabled"]?.GetValue<bool>() ?? true;
+                    if (!TaskName.IsMatch(task)) throw new ArgumentException("bad task name");
+                    Run("schtasks.exe", new[] { "/Change", "/TN", task, on ? "/ENABLE" : "/DISABLE" }, 0);
+                    break;
+                }
+            }
+            res["ok"] = true;
+            Log($"yazma {cmd} tamam");
+        }
+        catch (Exception e)
+        {
+            res["ok"] = false;
+            res["error"] = e.Message;
+            Log($"yazma {cmd} başarısız: {e.Message}");
+        }
+        return res;
+    }
+
+    static void Sc(string verb, string name, bool allowNotRunning)
+    {
+        // 1062 = servis çalışmıyor (durdururken sorun değil), 1056 = zaten çalışıyor (başlatırken sorun değil)
+        var ok = allowNotRunning ? new[] { 0, 1062 } : new[] { 0, 1056 };
+        Run("sc.exe", new[] { verb, name }, ok);
+    }
+
+    static void WaitStopped(string name)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            var (code, outp) = RunCapture("sc.exe", new[] { "query", name });
+            if (code != 0 || outp.Contains("STOPPED")) return;
+            Thread.Sleep(250);
+        }
+    }
+
+    static void Run(string exe, string[] args, params int[] okCodes)
+    {
+        var (code, outp) = RunCapture(exe, args);
+        if (!okCodes.Contains(code)) throw new InvalidOperationException($"{exe} çıkış {code}: {outp.Trim()}");
+    }
+
+    static (int, string) RunCapture(string exe, string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, exe))
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+        if (!p.WaitForExit(30000)) { try { p.Kill(); } catch { } throw new TimeoutException(exe); }
+        return (p.ExitCode, o);
     }
 
     static HashSet<string> Groups(JsonObject msg)
@@ -257,6 +375,7 @@ internal static class Program
             ["type"] = "info", ["version"] = Version, ["admin"] = IsAdmin(), ["pid"] = Environment.ProcessId,
             ["lhm"] = typeof(Computer).Assembly.GetName().Version?.ToString(),
             ["pawnio_installed"] = installed, ["pawnio_version"] = ver,
+            ["commands"] = new JsonArray("service", "startup_approved", "task_enable"),
         };
     }
 

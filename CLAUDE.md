@@ -37,7 +37,7 @@ fan/ısı ayarlarını Clevo "Control Center 3.0" ile yapıyor; mergen onun yeri
 - Kimlikler: paket `mergen/`, `mergen.exe`, kurulum `{autopf}\mergen` (kullanıcı başına, yönetici istemeyen Inno
   kurulumu; diğerleri gibi), veri `%LOCALAPPDATA%\mergen`, tek örnek `QLocalServer` adı `mergen-<kullanıcı>`,
   AppUserModelID `tamga.mergen`, çıktı `mergen-setup-<sürüm>.exe` + `mergen-portable-<sürüm>.zip`.
-- Sürüm tek yerde: `mergen/__init__.py` → `__version__` (0.1.0 ile başla). GitHub deposu: `yigitozsoy/mergen_sistem`
+- Sürüm tek yerde: `mergen/__init__.py` → `__version__` — iki parçalı kısa biçim "ana.alt" (ör. 0.2, 1.1; 0.1.0 eskiydi). GitHub deposu: `yigitozsoy/mergen_sistem`
   önerisi — depo açmak / push kullanıcıya sorulur.
 
 ---
@@ -218,6 +218,61 @@ Bu sekmedeki hiçbir işlem varsayılan olarak seçili gelmez; mergen yalnızca 
 
 ---
 
+### Cihazlar sekmesi — 3B masa (2026-11-24 yapıldı; ilk plan aşağıda, sapmalar bölüm 7'de)
+Kullanıcı isteği: cihazlar masanın üstünde **3B** görünsün — ortada dizüstü, önünde klavye, sağda fare, kulaklık,
+hoparlör, telefon, bir yazıcı ve bir **3B yazıcı (Bambu P1S)**. Bugünkü 2B şema (`pages/desk.py` DeskScene) kalır;
+üstte "3B / Şema" anahtarı, varsayılan 3B. Sağdaki ayrıntı paneli (ses/kamera denemesi, sürücü, girişler…) aynen
+kullanılır, yalnızca seçim 3B sahneden gelir.
+
+**Teknik karar: kendi küçük 3B motoru, QPainter ile** (`mergen/widgets/scene3d.py`).
+- Neden Qt3D / QtQuick3D / OpenGL değil: PyQt6-3D kurulu değil (ayrı paket, paketi büyütür); QtQuick3D QML ister
+  (spec'te dışlı); QOpenGLWidget gölgelendirici + sürücü bağımlılığı getirir, offscreen duman testinde ve `grab()` ile
+  ekran görüntüsünde çizmez. Sahne düşük poligonlu (< ~3000 yüz) → QPainter'da sürükleme sırasında akıcı.
+- Motor: `Mesh` (köşeler + yüzler + yüz rengi rolü), ilkel üreticiler: kutu, pahlı kutu, silindir, yay/borulu kemer
+  (kulaklık bandı), poligon ekstrüzyonu, kablo için tüp-çizgi. `Camera` (yaw/pitch/uzaklık, perspektif). Tek yönlü ışık
+  + ortam ışığı ile **düz gölgelendirme** (yüz normali · ışık → tema renginin açık/koyu tonu), arka yüz ayıklama,
+  ressam algoritması (yüzleri derinliğe göre sırala). Projeksiyon yalnızca kamera / veri değişince yeniden hesaplanır;
+  sürekli animasyon yok (gizli sekmede hiç çizim yok).
+- Etkileşim: sürükle = masanın çevresinde döndür (yaw ±40°, pitch 20–60°), tekerlek = yakınlaş, çift tık = sıfırla,
+  üzerine gelince model ince çerçeveyle vurgulanır, tıklayınca seçilir (isabet: en öndeki yüzün poligonu içeren model).
+  Her modelin üstünde yüzen küçük etiket (ad + pil / durum); çakışan etiketler dikey kaydırılır.
+
+**Görünüm (minimalist, tema renkleriyle):** AMOLED siyah zemin, masa koyu gri ince bir levha (yumuşak kenar çizgisi),
+modeller gri tonlarında (card / surface / text3); renk yalnızca küçük marka çıkartması (NVIDIA, logitech, HyperX…
+`brands.BRANDS` rengiyle yazı rozeti — gerçek logo yok) ve durum ışıkları (yazdırıyor, şarj oluyor). **Gerçek ürünlerin
+birebir kopyası yapılmaz**: tür başına genel, sade biçimler (TKL klavye, oyuncu faresi, standlı kulak üstü kulaklık,
+küçük yuvarlak hoparlör, ayaklı monitör, mürekkep tanklı yazıcı, kapalı kutu 3B yazıcı, açık çerçeve 3B yazıcı, telefon,
+USB çoklayıcı, harici disk, kumanda, arka duvarda TV). Açık temada aynı sahne açık tonlarla.
+
+**Yerleşim** (masa koordinatı, cm; `desk3d/layout.py`): dizüstü ortada, monitör arkada, klavye önde, fare sağda,
+kulaklık solda standında, hoparlör sol arkada, telefon sağ önde, yazıcı sağ arka köşede, 3B yazıcı sol arka köşede (ya
+da masanın yanındaki küçük sehpada), TV arka duvarda. Aynı türden ikincisi bir sonraki yuvaya. Bağlı olmayan cihaz
+yarı saydam "hayalet". Kablolar: cihazdan dizüstünün o yandaki girişine masa üstünde yatan ince tüp (giriş eşleşmesi
+2B'deki gibi); kablosuzlar (Bluetooth / 2.4 GHz / ağ) havada kesikli yay + küçük simge.
+
+**3B yazıcı verisi:** mergen yazıcıya kendisi bağlanmaz (MQTT / erişim kodu bediz'in işi; bediz'in Credential
+Manager kayıtları **asla okunmaz**). Yalnızca bediz'in masaüstü bileşeni için yazdığı durum dosyaları salt okunur:
+`%LOCALAPPDATA%\bediz\Widgets\State\<SERİ>.json` (sözleşme v1, `..\bediz\windows\docs\widget-state.md`: name, model,
+link, state, progress, remainingMinutes, temps, ams…; `savedAt` 30 dk'dan eskiyse "çevrimdışı"). Model alanına göre
+biçim: P1S / X1C / X1E → kapalı kutu, P1P → açık kutu, A1 / A1 mini → açık çerçeve. Ayrıntı panelinde durum, ilerleme,
+kalan süre, sıcaklıklar ve "bediz'de aç" (`bediz://printer/<seri>`). `collect/bediz.py` yazılır.
+P1S masaya kendiliğinden eklenmez (kullanıcı bir daha sorulmasını istemiyor); yalnızca bediz kayıtları + elle eklenenler.
+
+**Elle eklenen masa öğeleri:** Windows'un göremediği şeyler (bediz'de olmayan 3B yazıcı, 3.5 mm jaklı hoparlör /
+kulaklık, ağda görünmeyen yazıcı) için "Masaya ekle" menüsü: tür + ad (+ 3B yazıcı modeli), tercihte `desk_items`
+listesi; sağ tıkla kaldır / yer değiştir. Elle eklenenler "elle eklendi" rozetiyle, veri yok.
+
+**Dosyalar:** `mergen/widgets/scene3d.py` (motor), `mergen/desk3d/models.py` (tür başına parametrik model üreticileri),
+`mergen/desk3d/layout.py` (yuvalar, kablolar), `mergen/collect/bediz.py`, `pages/desk.py` (3B / Şema anahtarı,
+`DeskScene3D`, aynı `picked` sinyali).
+
+**Yapım sırası:** 1) motor + masa + dizüstü (döndür / yakınlaş / tıkla) → 2) tüm tür modelleri → 3) yerleşim, kablolar,
+etiketler → 4) ayrıntı paneline bağlama, 2B/3B anahtarı → 5) bediz okuyucu + 3B yazıcı modelleri + elle ekleme →
+6) iki temada ekran görüntüsüyle ince ayar, paket denetimi.
+**Testler:** projeksiyon / arka yüz ayıklama / derinlik sırası birim testleri; her model üreticisi yüz üretir; sahne
+offscreen `grab()` boş değil; dizüstünün ekran merkezine isabet = "laptop"; geçici LOCALAPPDATA'da sahte bediz durum
+dosyası (A1 ve P1S) okunur, eski `savedAt` çevrimdışı sayılır; `desk_items` ekle / kaldır. Ağ yok, yazma yok.
+
 ## 4. Klasör yapısı (hedef)
 ```
 main.py                   kaynaktan başlatıcı (python main.py [--tray])
@@ -260,14 +315,15 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
 4. ✅ (2026-11-24) **Programlar ve sürücüler:** programlar, başlangıç, servisler, sürücüler, dosya yolları.
 5. ✅ (2026-11-24; yükseltilmiş yol + görev kullanıcı UAC onayıyla denenecek) **Sensör yardımcısı:** C# LHM yardımcısı, kanal protokolü, zamanlanmış görev ile yükseltme, PawnIO kontrolü,
    Sensörler sekmesi, min/max/ort.
-6. ◐ (2026-11-24 okuma + güç modu yazma bitti; klavye ve fan kullanıcı onayı bekliyor) **Cihaz sekmesi / Clevo modülü:** önce okuma; sonra kullanıcı onayıyla adım adım yazma (güç modu → klavye ışığı
+6. ◐ (2026-11-24 okuma + güç modu + klavye ışığı yazma bitti; fan güç artışı ve en yüksek kip 2026-11-24 kullanıcı onayıyla doğrulandı; 90 °C güvenlik ağı yalnızca sahte veriyle test edildi; 2026-11-28 kural motoru + yazılım fan eğrisi eklendi, ikisi de gerçek donanımda henüz çalıştırılmadı) **Cihaz sekmesi / Clevo modülü:** önce okuma; sonra kullanıcı onayıyla adım adım yazma (güç modu → klavye ışığı
    → fan). Güvenlik ağı ve kural motoru en son.
-7. **Windows ayarları (WinUtil):** JSON'ları kopyala + lisans/atıf, motor (önizleme, geri alma kaydı, geri yükleme
+7. ◐ (2026-11-24 WinUtil 26.11.13: motor, Ayarlar/Tercihler/Sağ tık menüsü/Uygulamalar/Yerleşik/Güncellemeler/Özellikler/DNS bitti; 2026-11-28 OneDrive akışı eklendi — yalnızca sahte kayıt kökü / geçici klasörle test edildi, gerçek sistemde ASLA denenmedi) **Windows ayarları (WinUtil):** JSON'ları kopyala + lisans/atıf, motor (önizleme, geri alma kaydı, geri yükleme
    noktası), önce Tercihler anahtarları ve sağ tık menüsü, sonra Tweaks/ön ayarlar, Uygulamalar (winget), DNS,
    özellikler/düzeltmeler, en son OneDrive. Testler sahte kayıt defteri kökü (`HKCU\Software\mergen-test\...`'e
    yönlendirilmiş motor) ile; gerçek sistem ayarı testte asla değişmez.
-8. **Paketleme:** PyInstaller + Inno (yardımcı exe dahil), `mergen.exe --selfcheck`, taşınabilir zip; tamga
-   kataloğuna ekleme (tamga reposunda, kullanıcı isteyince).
+8. ✅ (2026-11-24, 0.2) **Paketleme:** PyInstaller + Inno (yardımcı exe dahil), `mergen.exe --selfcheck`, taşınabilir zip; tamga
+   kataloğuna ekleme (tamga reposunda, kullanıcı isteyince). Spec'te QtMultimedia dışlanmamalı (ses / kamera denemesi).
+9. ✅ (2026-11-24) **Cihazlar 3B masa:** motor, tür modelleri, yan sehpalar, kablolar / kablosuz yaylar, bediz okuyucu, elle ekleme, 3B / Şema anahtarı.
 
 ## 6. Dikkat
 - Uygulama **her Windows'ta** çalışmalı: hiçbir alan belirli bir donanımı varsaymaz; sorgu başarısızsa "—" ve
@@ -349,3 +405,195 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   FnKey.exe olayı alır, BIOS'a `WMI_Write cmd=121 SubCMD=25 SetData=<mod>` yazar, fan tablosu / yenileme hızını
   ayarlar; ~1 sn sonra ReadAppSettings(1,1,1) yeni değeri döner. FnKey'in yaptıklarını görmek için OutLog'u oku
   (`Get-WinEvent -LogName OutLog -MaxEvents 15`). Smoke test `set_power_mode`'u yalnızca geçersiz değerle çağırır.
+- **Parlaklık:** pywin32'de `m.WmiSetBrightness(0, p)` (konumsal) "Invalid parameter" verir; `Methods_("WmiSetBrightness")
+  .InParameters.SpawnInstance_()` + `Timeout`/`Brightness` + `ExecMethod_` ile çağır (`power.set_brightness`).
+- **Depolama yuvaları** SMBIOS ham tablosundan (`GetSystemFirmwareTable('RSMB')`, tip 9 yuva, tip 8 bağlantı noktası).
+  Boş yuvanın PCIe kök portunu BIOS kapatır → Aygıt Yöneticisi'nde hiç görünmez; kök portlarda bağ hızı özelliği yok,
+  nesil dolu yuvada NVMe denetleyicisinin `max_link_speed`'inden, boş yonga seti yuvasında (aygıt 27–29) PCH'den tahmin.
+- **USB ayrıntıları** (`collect/usbinfo.py`): hub arabirimine IOCTL (CONNECTION_INFORMATION_EX / _EX_V2 / PORT_CONNECTOR
+  _PROPERTIES / GET_DESCRIPTOR); eski IOCTL SuperSpeed aygıtı High Speed bildirir → V2 bayrakları (1 = SuperSpeed,
+  4 = SuperSpeed+). Hub tanıtıcısı GENERIC_WRITE + FILE_SHARE_WRITE ile açılır, yönetici istemez.
+- **Satın alma tarihi** hiçbir yerde okunamaz; anakart değişince BIOS tarihi/seri yeni kartındır. İpuçları: ekran
+  panelinin EDID üretim yılı/haftası, SSD çalışma saati (SMART, yönetici).
+- **Clevo EC sıcaklıkları:** yardımcı yönetici değilken / PawnIO yokken CPU sıcaklığı gelmez; `vendor.sensors()`
+  Clevo EC'den (CPU/GPU °C, fan RPM / %) yardımcı biçiminde bir donanım (`/vendor/clevo`, tür EmbeddedController)
+  döndürür, SensorService saniyede bir arka planda okuyup listenin başına ekler.
+- **Clevo klavye ışığı** `SetDCHU_Data(103, 4 bayt LE = alt<<24 | değer)`: 0xF4 parlaklık 0–255, 0xF0/0xF1/0xF2 bölge
+  rengi `BB<<16 | RR<<8 | GG`. Yalnızca `KB_SUBCMDS` beyaz listesi; 0xE0 (efekt kipi) bilerek yok. İlk yazmada
+  bir kez onay (`clevo_kb_confirmed`), son değer `clevo_kb` tercihinde.
+- **Aygıtlar sekmesi** (`pages/devices.py`, Programlar'dan ayrıldı): Win32_PnPEntity + PnPSignedDriver; sınıf adı
+  `SetupDiGetClassDescriptionW`; sürücü bağlantıları `drivers.links()` (VEN/VID → yonga üreticisi, Microsoft Update
+  Kataloğu, OEM araması) — hiçbir şey indirilmez. Windows özellikleri `devmgr.dll,DeviceProperties_RunDLL`.
+- **Komut satırı + MCP** (`mergen/cli.py`, `mergen/mcp.py`; erk'teki gibi): `python -X utf8 -m mergen.cli <komut>`
+  ya da `mergen.exe --cli <komut>` (pencereli exe AttachConsole ile konsola yazar); `--json` her komutta. Sistemi
+  değiştiren komutlar `--yes` olmadan yalnızca ne yapacağını yazar, çıkış kodu 3. MCP sunucusu stdio JSON-RPC
+  (`python -X utf8 -m mergen.mcp` / `mergen.exe --mcp`), araçlar cli.run()'ı çağırır; yazma araçları `confirm=true`
+  ister. Repo kökündeki `.mcp.json` Claude Code'a "mergen" sunucusunu tanıtır. Uygulama penceresi gerekmez.
+- **WinUtil** (`mergen/winutil/`): `data/*.json` sürüm kopyası (VERSION'da etiket + commit, LICENSE-winutil MIT).
+  JSON'larda ham kontrol karakteri var → `json.loads(strict=False)`, utf-8-sig. engine.py: `plan()` → Step listesi
+  (servis → kayıt → betik, WinUtil sırası), `state()`, uygulamadan ÖNCE gerçek eski değerler `tweaks-undo.json`'a.
+  Yönetici adımları tek UAC'lı toplu betik: betik dosyaya yazılır, yükseltilmiş yükleyici SHA-256'sını komut
+  satırındaki özetle karşılaştırır (tutmazsa çıkış 97), Start-Transcript `%LOCALAPPDATA%\mergen\winutil\last-run.log`
+  (arayüz bunu canlı okur), sonuçlar `last-result.json`. Betiklerin beklediği `Invoke-WinUtilExplorerUpdate` /
+  `Write-WinUtilLog` PS_PRELUDE'da taklit edilir. Testte `engine.redirect = "Software\mergen-test"` (tüm yollar HKCU
+  altına) + `engine.elevated_runner` sahte; redirect'te gerçek UAC açılmaz (PermissionError).
+- **WinUtil'den bilinçli sapmalar:** OneDrive kaldırma engelli (projeler OneDrive\Desktop altında); Ultimate
+  Performance "kaldır" yalnızca o planı siler (WinUtil `/restoredefaultschemes` özel planları da siler); Windows
+  Update sıfırlama Policies ağaçlarını / GroupPolicy klasörlerini silmez; araç indiren düğmeler (O&O ShutUp10,
+  Autologon, PS profili, winget yeniden kurma) yalnızca resmi sayfayı açar; Store uygulamaları yalnızca bu kullanıcı
+  için kaldırılır (Store bağlantısıyla geri kurulur); winget `--accept-*` onay penceresinde söylenir.
+- **Sağ tık menüsü** (`winutil/contextmenu.py`): `scan()` fiilleri (`<konum>\shell\<ad>`) ve işleyicileri
+  (`shellex\ContextMenuHandlers`) okur (~0,03 sn). Fiil kapatma = `LegacyDisable` değeri (HKLM'deki fiil yönetici
+  ister), işleyici / Windows 11 öğesi = `HKCU\...\Shell Extensions\Blocked`; hiçbir şey silinmez, `engine.execute`
+  ile uygulanır (redirect testte sahte köke). Klasik menü anahtarı doğrudan HKCU'ya yazar → testte çağrılmaz.
+- **Cihazlar sekmesi** (`pages/desk.py`, anahtar `desk`; eski "Cihaz" sekmesinin adı artık **Güç**): ortada QPainter
+  dizüstü silüeti (kamera / mikrofon noktaları, ekran, klavye, dokunmatik yüzey, yan girişler, işlemci / GPU marka
+  çıkartmaları), çevrede kart başına bir cihaz, önce çizgiler sonra bilgisayar çizilir. Düz = kablo, kesikli =
+  Bluetooth / 2.4 GHz / ağ, noktalı = bağlı değil. Girişlerin yanı Windows'ta yok (PLD `{540b947e…},9` panel
+  bilgisi vermiyor) → girişler, bağlı kartların çoğunlukta olduğu yana dağıtılır (şematik; ekranda not var).
+  Marka rozeti (`BrandBadge`) üreticinin sürücü sayfasını açar; logo gömülü değil, `mergen/assets/brands/<anahtar>.png`
+  konursa resim kullanılır. Veri `desk.collect()` arka planda (~3 sn), görünürken 15 sn'de bir; Wi-Fi paneli 2 sn.
+- **Cihaz birleştirme** (`collect/peripherals.py`): Win32_PnPEntity + `DEVPKEY_Device_ContainerId`
+  `{8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c},2`; `00000000-0000-0000-ffff-ffffffffffff` = bilgisayarın kendisi (dahili
+  klavye, dokunmatik yüzey, kamera…). Bluetooth pil `{104ea319-6ee2-4701-bd47-8ddbf425bbe5},2`, bağlı mı
+  `{83da6326-97a6-4088-9453-a1923f573b29},15`. 2.4 GHz alıcılı fare / kulaklık pili ve şarj hızı, hoparlör gücü (W)
+  Windows'a bildirilmez — arayüz bunu söyler, üretici yazılımını (kurulu mu) gösterir. Bu makinede "atx" fare
+  alıcısı MADLIONS (VID 373B) "NK mouse NANO dongle" olarak görünür.
+- **USB girişleri** (`collect/ports.py`): kök hub IOCTL'leri — NODE_INFO port sayısı bayt 6; PORT_CONNECTOR_PROPERTIES
+  bayt 8:12 (bit0 kullanıcıya açık, bit3 Type-C), 14:16 eş port; CONNECTION_INFORMATION_EX_V2 bayt 8:12 protokol.
+  USB 2 portu + eş SuperSpeed portları bir grup = bir fiziksel giriş. SMBIOS tip 8 varsa girişler oradan (kart adı:
+  J_TYPEC2 "TBT Type C" …), C grupları usb_c/thunderbolt'a, A grupları usb_a'ya sırayla eşlenir. Eşi olmayan
+  "kullanıcıya açık" portlar (dahili kamera / BT) SMBIOS varken atılır. DP/HDMI/Thunderbolt sürümü GPU/CPU'dan **tahmin**.
+- **Core Audio ctypes ile** (`collect/audio.py`, comtypes yok): vtable sırası IMMDeviceEnumerator 3 Enum / 4 Default /
+  5 GetDevice; IMMDevice 3 Activate / 4 OpenPropertyStore / 5 GetId; IAudioEndpointVolume 7 SetMasterScalar,
+  8 GetLevel dB, 9 GetScalar, 14 SetMute, 15 GetMute, 20 GetVolumeRange. HyperX gibi kulaklıklar uç noktayı Stereo
+  bildirir, bağdaştırıcı adı "Virtual Surround" → "sanal 7.1". Mikrofon "hassasiyeti" = kazanç dB aralığı.
+  Testte ses düzeyi / sessiz ASLA değiştirilmez.
+- **Wi-Fi** (`collect/wifi.py`, wlanapi): sorgu 7 (bağlantı) uzaklıkları 520 SSID uzunluğu, 560 BSSID, 568 PHY,
+  576 kalite, 580/584 hız kb/s; 0x10000102 RSSI dBm; 8 kanal. `netsh wlan show interfaces` ile aynı çıkar.
+- **Ses / kamera denemesi** (`widgets/avtest.py`): QtMultimedia yalnızca kullanılınca; QAudioDevice id'si uç nokta
+  kimliğiyle aynı (yoksa açıklama = uç nokta adı). Kamera yalnızca "Başlat"la açılır, sekme gizlenince
+  `DeskPage.on_hidden` → `_stop_live` kapatır. Hiçbir ses / görüntü diske yazılmaz.
+- Ayrıntı panelini temizlerken `it.widget()`'ı bir değişkende tut: `setParent(None)` sonrası ikinci `it.widget()`
+  None döner. Desk sayfası betiği scratchpad klasöründen (cwd) çalıştırılınca Python yerel olarak çöktü (0xC0000409);
+  ekran görüntüsü betiklerini repo kökünden çalıştır.
+- **3B masa** (`widgets/scene3d.py` motor, `desk3d/models.py`, `desk3d/layout.py`, `desk3d/view.py`): ressam
+  algoritması büyük yüzlerde (masa üstü) yanılıyordu → çizim sırası katmanlı: `Model.layer` 0 zemin (masa, sehpalar),
+  1 kablolar, 2 nesneler model model uzaktan yakına; her modelde `Face.decal` (çıkartma, tuş, giriş) en son. Kamera
+  `fit()` yalnızca veri / boyut değişince, izdüşümün kapladığı alanı ölçerek (döndürürken yakınlık sabit).
+  Yeni ilkelde normal yönü: `extrude` çokgeni kendisi çevirir, tüp / serbest yüz `hint` noktasından uzağa çevrilir.
+- **Yerleşim (kullanıcı isteği):** yazıcılar sağdaki, 3B yazıcı ve TV soldaki sehpada (`SPOTS`, yer "L"/"R", sıra z'de);
+  sehpa yalnızca üstünde bir şey varsa çizilir. Type-C girişe takılı çoklayıcı dizüstünün yanında, adı "USB-C
+  çoklayıcı" (`device_label`; yonga adı "Generic SuperSpeed USB Hub"), arkasındaki cihazların kabloları ona gider.
+  Dizüstünün öbür yanına giden kablo gövdenin altından değil arkasından (z = -20) dolaşır.
+- **bediz** (`collect/bediz.py`): dosyalar `%LOCALAPPDATA%\bediz\Widgets\State` (belgedeki "Bambu Bar" klasörü de
+  denenir), `default.json` atlanır, url alanı `bediz://`. Smoke test geçici LOCALAPPDATA'ya sahte A1 / P1S yazar;
+  Cihazlar sayfası daha önce yüklenmiş olabileceği için testte `dkp.load()` ile tazelenir. Elle eklenenler
+  `desk_items` tercihinde (`id`, `kind`, `name`, `model`, `slot`), görünüm `desk_view` ("3d" / "2d").
+- **Masa özelleştirme** (`pages/desk.py` `compose()`): toplanan veri tercihlerle birleştirilir — `desk_styles`
+  {id: biçim}, `desk_slots` {id: n}, `desk_hidden` {id: ad}, `desk_pc` {form auto/laptop/tower, cooling air/liquid},
+  `desk_show` {labels, cables, links}. Biçimler `desk3d/models.STYLES` (tür başına genel "… tarzı" aileler, gerçek
+  ürün kopyası değil); ad tahmini `AUTO` regex'leri (AirPods → earbuds, telefonun yanındaki yuvaya). Ekstra türler
+  (optical, dock, tablet, vr, router, macropad, lamp, cardreader) yalnızca "Masaya ekle" ile gelir. Sağ tık her
+  cihazda (biçim / yer değiştir / gizle), bilgisayarda biçim + soğutma; "Masa" menüsü + "Masayı sıfırla".
+- **Kasa ve içi boş modeller:** `Face.zorder` (kabuk iç yüzü −2, iç parçalar −1, kabuk dışı 0, cam 1) + `Face.alpha`
+  cam; `models.hollow()` bunu kurar (kasa, kapalı 3B yazıcı, AMS). Cam yüz (alpha < 0,5) isabette atlanır. Kasada cam
+  −x yanda, anakart +x duvarda, kasa masanın sağında (cam kameraya bakar). İç parçalar "dark" rolüyle neredeyse
+  siyah görünüyordu → "key" / "metal" / "light". HDMI / DP / LAN (`BACK_KINDS`) dizüstünün arkasına.
+- **Tablo çizimi hızı** (`widgets/table.py`): stil sayfalı QTreeView hücresi (QStyleSheetStyle) ~80 µs, kaydırmada her
+  karede ~230 hücre → Programlar 25–35 ms/kare takılıyordu. `DataTable.drawRow` satırı tek Python çağrısında doğrudan
+  satır sözlüğünden çizer (Qt data() turu yok), renkler kare başına bir kez, metin genişliği önbellekte → ~10 ms.
+  Kalan süre Qt'nin metin çizimi; Windows arka deposu kaydırmada pikselleri kaydırmıyor (tüm görünüm yeniden çizilir).
+  `qcolor()` düzenli ifade çalıştırır: çizim yolunda `_cached()` kullan.
+- **Sistem sekmesi kayması:** açılışta WMI tazelemesi her kartı yeniden kurup sütunları baştan dağıtıyordu (kartlar
+  sütun değiştiriyordu). Kart aynı veride kendini kurmaz; `relayout(force)` yalnızca sütun sayısı / görünen kartlar
+  değişince ya da önbelleksiz ilk tazelemede dağıtır.
+- Ölçüm: ekransız platformda pencere çizimi gerçekçi; ekran dışına taşınan gerçek pencere hiç çizilmez. Kullanıcının
+  ekranında pencere açma (kullanıcı isteği) — ölçüm betikleri `QT_QPA_PLATFORM=offscreen` ile.
+- Locale JSON'larını sed ile düzenlerken metne çift tırnak koyma (kaçışsız `"` dosyayı bozar, tüm anahtarlar ham görünür).
+- **Clevo fan yazma** (`vendors/clevo.py`, kodlar cc30-nova + clevo-control-center-linux protocol.md'den; 2026-11-24
+  kullanıcı onayıyla doğrulandı: otomatik + %30 → görev oranı ~10 sn'de %57 → %77 rampa, otomatiğe dönünce ~20 sn'de
+  %57; en yüksek → 1 sn'de görev %100, CPU ~5800 / GPU ~4450 dev/dk, otomatiğe dönünce 1–2 sn'de inişe geçer;
+  FnKey `clevocc30^113` olayına günlükte tepki yazmıyor, yazma doğrudan DCHU'dan): `SetDCHU_Data(121, alt<<24 | değer)` — alt 1 = mod (0 otomatik, 1 en yüksek; 5 Max-Q / 6 özel eğri
+  yazılmaz), alt 14 = otomatik eğriye eklenen ofset 0..255; ardından Control Center kaydı `WriteAppSettings(4,5)` mod /
+  `(4,7)` ofset % ve OutLog `clevocc30^113^<mod>`. Yetenek `GetDCHU_Data_Integer(16) & 0x80` (bu makinede 0x93).
+  buffer 13 [0x10..] = BIOS'un otomatik eğrisi (°C, görev 0..255) × 4 nokta. SetDCHU_Data / WriteAppSettings her biri
+  tek, beyaz listeli yoldan (`_dchu_set` yalnızca 103 / 121; `_app_write` yalnızca (4,5)/(4,7)); smoke test bunu ve
+  sahte yollarla sırayı denetler. Arayüz her değişiklikte tam çağrı listesini onay penceresinin ayrıntısında gösterir.
+- **Fan güvenlik ağı** (`vendors/fanguard.py`): otomatik dışı kip yalnızca `guard().apply()` ile; önce tercihe
+  `fan_override` yazılır. Güç artışındayken CPU/GPU ≥ 90 °C 3 okuma → otomatik + bildirim (en yüksek kipte düşürmez).
+  `aboutToQuit` → otomatik; çökmeden sonra `app.main` açılışta `restore_stale()`. Kipler fanı otomatiğin altına indiremez.
+- **Varsayılan tarayıcı:** bağlantılar `actions.open_url` ile (AssocQueryStringW → kullanıcının UserChoice'u, exe
+  doğrudan başlatılır; ms-settings: vb. Windows'a). HKCR\https\shell\open bu makinede hâlâ Edge'i gösteriyor;
+  Bing araması yerine Google. `pages/desk.py`'nin kendi `open_url`'ü henüz QDesktopServices kullanıyor.
+- **Sürücü bağlantıları** (`collect/drivers.links`, `brands.driver_url`): önce VEN/VID → marka (ad yalnızca yedek,
+  "Microsoft" genel sürücüleri eşlenmez), sınıfa özel sayfa (`BY_CLASS`, ör. Samsung SSD), ürün araması yalnızca
+  adresi doğrulanmış sitelerde (`SEARCH`: Logitech) ve genel Windows adlarıyla değil; sonra bilgisayar üreticisi
+  (Model "ABRA A5 V17.2" → `monster` → support.monsternotebook.com/tr/drivers/; Clevo'nun sürücü sayfası yok), sonra
+  Microsoft Update Kataloğu.
+- **Performans sekmesi** eklentileri: Özet (darboğaz ipuçları `collect/hints.py` + en çok kullanan süreçler
+  `monitor.TopSampler`, ntproc ile ~5 ms), Sıcaklık / Fanlar / Güç kutucukları (`sensor_service.pick`, geçmiş
+  `sensor_service.history`; Performans `want("perf")` ile abone olur, ekran kartı sensörleri `perf_sensors_gpu`
+  açılmadıkça okunmaz), çekirdek başına saat (PDH `Processor Information(*)\% Processor Performance × Processor
+  Frequency`), 1 saatlik geçmiş (grafik piksel başına en yüksek değere seyreltir). Görünüm menüsünde hepsi kapatılabilir.
+  Söken kod `w.hide()` + `deleteLater()` yapar: olay döngüsü dışındaki ekran görüntüsü betiklerinde eski parçalar kalıyordu.
+- **Dizüstünün içi** (`widgets/laptop3d.py`, Güç sekmesinin en üstü, tercih `dev_inside` / `dev_inside_anim`):
+  scene3d motoruyla şematik iç görünüm — fanlar arka köşelerde, sıcak hava **yanlardan** çıkar (işlemci fanı solda,
+  ekran kartı fanı sağda; soğutucu kanatçıkları yan duvarda), pil arkada ortada. Çip / ısı borusu rengi
+  `heat_color(°C)`; kanatlar, ısı parıltısı ve hava akım çizgileri `overlay`'de (~30 fps, yalnızca sekme görünürken).
+  Veri: Clevo EC (fan dev/dk, görev, °C), yoksa sensör servisi; pil `battery.batteries()` 30 sn'de bir. Arkaya
+  ekran kapağı denendi: sahneyi küçültüp etiketleri sıkıştırdı, kaldırıldı. Ekran görüntüsü yüklenirken işlemci
+  kısa süre ısınır, fanlar otomatik kipte %100'e çıkabilir — takılı kalma değil.
+- **Uygulama güncellemeleri (2026-11-28 kararı):** güncelleme merkezi **tamga** olarak kalır (aile uygulamalarını o
+  günceller). mergen'de: Programlar › Güncellemeler = `winget upgrade` listesi (`collect/updates.py`), kurulum görünür
+  konsolda winget ile; tamga kuruluysa "tamga'da aç" düğmesi. Kendi sürümü yalnızca elle: "•••" › Güncellemeleri denetle
+  (`updates.latest_self()`, GitHub releases; yeni sürüm varsa "tamga'da güncelle" / sürüm sayfası). Arka planda denetim yok.
+- **Bash heredoc'ları ters bölüyü yutar** (tırnaklı `<<'EOF'` dahil): `"\\n"` gerçek satır sonuna, `"\\1"` chr(1)'e,
+  `r"C:\Windows\Fonts"` `C:WindowsFonts`'a döner. Yama betiklerini Write aracıyla dosyaya yaz ya da `chr(92)` kullan;
+  yamadan sonra `pyflakes` + değişen satırı grep'le.
+- **Sağlık sayfası** (`pages/health.py`, `collect/health.py`): olaylar EvtQuery ile (System + isteğe bağlı Application,
+  365 gün, ~0,3 sn), `classify()` saf işlev (BugCheck tablosu, disk düzey 4 "sağlıklı" olayları atılır), döküm başlığı
+  `PAGEDU64` 0x38'den. Pil / disk / SMART geçmişi `health-history.json` (günde bir, açılıştan 90 sn sonra; sensörler
+  saatte bir not düşer), eğilim uyarıları `trends()`. Kararlılık endeksi Win32_ReliabilityStabilityMetrics.
+- **Temizlik sayfası** (`pages/cleanup.py`, `collect/cleanup.py`): geçici dosyalarda yalnızca 24 saatten eski olanlar;
+  silme = kullanıcı kapsamında doğrudan, artık klasörler Geri Dönüşüm Kutusu'na (SHFileOperation FOF_ALLOWUNDO), yönetici
+  kategorileri ve eski sürücü paketleri (`pnputil /delete-driver`, ad `oemNN.inf` regex'iyle doğrulanır) tek UAC'lı
+  EncodedCommand betiği. Artık klasör tahmini: Uninstall adları + yayımcı + ad parçaları (`tokens`) + tüm Uninstall
+  yolları + Başlat menüsü kısayol hedefleri + çalışan süreç / servis exe'leri; kaldırıcısı olan klasör aday değil.
+- **İmza** (`collect/signature.py`): WinVerifyTrust gömülü + katalog (CryptCATAdmin), `WTD_CACHE_ONLY_URL_RETRIEVAL`
+  → ağa çıkmaz; sonuç önbellekte. Başlangıç sekmesinde "Microsoft'u gizle" (varsayılan açık) ve "derin tarama"
+  (Winlogon, AppInit, IFEO, Active Setup, BHO, yazdırma izleyicileri, LSA, sürücüler, Windows servisleri — salt okunur).
+- **Süreç ayrıntıları** (`pages/procdetail.py`): QTabWidget uygulamanın stiliyle beyaz panel çiziyordu → çip + yığın
+  `Tabs`. Modül imzaları arka planda tek tek; pencere kapanınca köprü silinmiş olabilir (emit try/except).
+- **Tepsi** (`tray.py`): tepsi simgesinde sıcaklık / yük yazısı (`tray_temp`) ve ekran üstü mini pencere (`overlay`),
+  ikisi de varsayılan kapalı; tepsi açıkken kapatma = tepsiye gizle (`tray_close`). Bildirimler tek tepsi simgesinden
+  (`tray.notify_icon()`), yoksa geçici simge.
+- **DDC/CI** (`collect/ddc.py`): dxva2, yalnızca VCP 0x10 parlaklık / 0x12 karşıtlık yazılır; Güç sekmesinde harici
+  ekran başına kaydırıcı, bırakınca yazar (onaysız, Windows'unki gibi). 15 sn'de bir okunur (`dev_ddc`).
+- **Kurallar** (`rules.py`, `widgets/rules_ui.py`): ana anahtar `rules_on` varsayılan kapalı; kayıtta tam eylem listesi
+  onaylatılır; `condition()` saf (sıcaklıkta gecikme + histerezis — `state["active"]`'i motor tutar). Geri dönüş
+  yalnızca değer hâlâ kuralın koyduğuysa. Yazmalar tek iş parçacığında sırayla; fan koruması QTimer'lı olduğundan
+  `fan_max` arayüz iş parçacığına `QTimer.singleShot(0, …)` ile geçer.
+- **Yazılım fan eğrisi** (`vendors/fancurve.py`, `widgets/fancurve_edit.py`; Güç › Fan modu › "Fan eğrisi (mergen)"):
+  Clevo özel eğri kipi 6 belgesiz → **hiç yazılmaz**. Bunun yerine 3 sn'de bir EC sıcaklığı okunur, ofset =
+  eğri(T) − otomatik(T) (fan başına en büyüğü, 5'e yukarı, 0..100) doğrulanmış `SetDCHU_Data(121, alt 14)` ile
+  `fanguard.apply(0, ofset)` üzerinden yazılır → fan otomatiğin altına inemez, 90 °C ağı / kapanışta otomatik geçerli.
+  Artış hemen, azalış 20 sn sonra (`Hysteresis`). Varsayılan eğri = otomatik eğri + %15 (`boosted`). Tercih
+  `fan_curve` {on, points}; açıksa uygulama açılışından 8 sn sonra sürer, kapanışta `pause()` (tercih açık kalır).
+  Güç sayfası kurulurken denetleyici nesnesi oluşur ama başlamaz (smoke bunu denetler).
+- **mergen-helper 0.2 tipli yazma komutları:** `service` (start/stop/restart; ad regex'li; güvenlik servisleri —
+  WinDefend, mpssvc, EventLog, BFE… — kanaldan durdurulamaz), `startup_approved` (yalnızca HKLM StartupApproved\Run /
+  Run32 / StartupFolder), `task_enable` (schtasks /Change). Yalnızca yardımcı yönetici olarak çalışırken; yanıt
+  `{"type":"result","id","ok","error"}`. Python: `helper_client.command(req)` yardımcı yönetici değilse / komutu
+  bilmiyorsa None → `actions.helper_or_elevated(req, fallback)` eski tek seferlik UAC yoluna düşer. Program Files'taki
+  eski 0.1 yardımcı komutları bilmez → görev yeniden oluşturulana kadar UAC yolu sürer. Denendi: yükseltilmemiş
+  yardımcı "not elevated" ile reddediyor; yükseltilmiş yol (gerçek servis / kayıt yazma) henüz denenmedi.
+  `dotnet build` çıktısı framework'e bağımlı (.NET runtime yok → açılmaz); denemek için self-contained publish.
+- **OneDrive** (`winutil/onedrive.py`, Windows ayarları › OneDrive): tara (dosyalar açılmaz; OFFLINE / RECALL_ON_OPEN /
+  RECALL_ON_DATA_ACCESS = yalnızca bulutta → DUR, listele) → hedefte farklı içerikli dosya varsa DUR → kopyala (copy2) →
+  ayrı turda her dosyayı boyut + mtime ile doğrula → User Shell Folders (REG_EXPAND_SZ `%USERPROFILE%\X`) + Shell Folders
+  (+ GUID eş adları), eski değerler `onedrive-undo.json` → kaynak varsayılan OneDrive'da KALIR (silmek buluttan da
+  siler; isteğe bağlı Geri Dönüşüm Kutusu). OneDrive çalışıyorsa taşıma kapalı. Riskler (git depoları, çalışan
+  exe'ler, `.claude\projects` bellek klasörleri) onayda listelenir, risk varsa "TAŞI" yazdırılır. Kaldırma yalnızca
+  `removal_check()` boşsa, WinUtil RemoveOnedrive betiği engine.plan + execute ile (Ayarlar listesinde hâlâ engelli).
+  Test: `Ctx(base="Software\mergen-test\Explorer", profile=<geçici>, roots=[...])`.

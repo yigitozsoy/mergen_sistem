@@ -125,12 +125,16 @@ def set_overlay(guid):
 
 
 def set_brightness(pct):
-    """WmiSetBrightness; COM iş parçacığında çağır."""
+    """WmiSetBrightness; COM iş parçacığında çağır. Konumsal çağrı (m.WmiSetBrightness(0, p)) pywin32'de
+    "Invalid parameter" verir: parametreler InParameters ile adlarıyla verilmeli."""
     import win32com.client
     with wmi.com_thread():
         svc = win32com.client.GetObject("winmgmts:\\\\.\\root\\wmi")
         ok = False
         for m in svc.ExecQuery("SELECT * FROM WmiMonitorBrightnessMethods"):
-            m.WmiSetBrightness(0, max(0, min(100, int(pct))))
+            inp = m.Methods_("WmiSetBrightness").InParameters.SpawnInstance_()
+            inp.Properties_.Item("Timeout").Value = 0
+            inp.Properties_.Item("Brightness").Value = max(0, min(100, int(pct)))
+            m.ExecMethod_("WmiSetBrightness", inp)
             ok = True
         return ok

@@ -3,8 +3,8 @@ en düşük / en yüksek / ortalama. Veri mergen-helper'dan (LibreHardwareMonito
 yoksa yalnızca okunabilenler gösterilir ve nedeni üstte açıklanır."""
 import os
 
-from PyQt6.QtCore import QSortFilterProxyModel, Qt, QUrl
-from PyQt6.QtGui import QDesktopServices, QStandardItem, QStandardItemModel
+from PyQt6.QtCore import QSortFilterProxyModel, Qt
+from PyQt6.QtGui import QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
                              QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton, QSpinBox,
                              QSystemTrayIcon, QTreeView, QVBoxLayout)
@@ -19,7 +19,7 @@ from .base import Page
 PAWNIO_URL = "https://pawnio.eu/"
 TYPE_ORDER = ["Temperature", "Fan", "Control", "Voltage", "Current", "Power", "Clock", "Frequency", "Load", "Level",
               "Factor", "Data", "SmallData", "Throughput", "Energy", "TimeSpan", "Timing", "Noise", "Humidity"]
-HW_ORDER = ["Cpu", "GpuNvidia", "GpuAmd", "GpuIntel", "Motherboard", "SuperIO", "EmbeddedController", "Memory",
+HW_ORDER = ["EmbeddedController", "Cpu", "GpuNvidia", "GpuAmd", "GpuIntel", "Motherboard", "SuperIO", "Memory",
             "Storage", "Battery", "Network", "Cooler", "Psu"]
 IdRole = Qt.ItemDataRole.UserRole + 1
 SortRole = Qt.ItemDataRole.UserRole + 2
@@ -130,7 +130,7 @@ class SensorsPage(Page):
         bb.setSpacing(6)
         self.btn_elevate = self._pill("elevate_once", self.elevate)
         self.btn_task = self._pill("create_task", self.create_task)
-        self.btn_pawnio = self._pill("open_pawnio", lambda: QDesktopServices.openUrl(QUrl(PAWNIO_URL)))
+        self.btn_pawnio = self._pill("open_pawnio", lambda: actions.open_url(PAWNIO_URL))
         for b in (self.btn_elevate, self.btn_task, self.btn_pawnio):
             bb.addWidget(b)
         bb.addStretch(1)
@@ -174,6 +174,7 @@ class SensorsPage(Page):
         self.root.addWidget(v, 1)
 
         self.svc.updated.connect(self._on_update)
+        self.svc._vendor_done.connect(lambda: self.isVisible() and self._update_banner())
         self.client.state.connect(lambda _s: self._update_banner())
         self.client.info.connect(lambda _i: self._update_banner())
         theme.bind(self, lambda _w: None)
@@ -216,6 +217,9 @@ class SensorsPage(Page):
         pawn = info.get("pawnio_installed") if info else helper_client.pawnio_installed()
         if not pawn:
             lines.append(t("pawnio_missing"))
+        vendor = getattr(self.svc, "_vendor", None)
+        if vendor and (not pawn or not info.get("admin")):
+            lines.append(t("vendor_temps", v=vendor.name))
         self.banner_text.setText("\n\n".join(lines))
         self.banner.setVisible(bool(lines))
         self.btn_elevate.setVisible(show_elevate)

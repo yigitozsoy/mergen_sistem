@@ -144,6 +144,122 @@ def delete_task():
     return actions.powershell_elevated(cmd)
 
 
+def snapshot(groups=None, timeout=12.0, launch=True):
+    """Eşzamanlı tek okuma (komut satırı / MCP için): yardımcıya bağlanır (gerekirse görevle ya da yükseltilmeden
+    başlatır), {"cmd": "snapshot"} gönderir, ilk "sensors" iletisini döndürür. Yardımcı yoksa None.
+    İki okuma yapılır: LHM yük / güç değerlerini ikinci güncellemede doldurur."""
+    import pywintypes
+    import win32file
+    import win32pipe
+    c = HelperClient()
+    deadline = time.time() + timeout
+    h = c._connect()
+    if h is None and launch:
+        if not c._launch():
+            return None
+        while h is None and time.time() < deadline:
+            time.sleep(0.25)
+            h = c._connect()
+    if h is None:
+        return None
+    info, last, buf = None, None, b""
+    try:
+        win32file.WriteFile(h, b'{"cmd": "info"}\n')
+        for n in range(2):
+            req = {"cmd": "snapshot"}
+            if groups:
+                req["groups"] = groups
+            win32file.WriteFile(h, (json.dumps(req) + "\n").encode("utf-8"))
+            got = False
+            while not got and time.time() < deadline:
+                _, avail, _ = win32pipe.PeekNamedPipe(h, 0)
+                if not avail:
+                    time.sleep(0.05)
+                    continue
+                _, data = win32file.ReadFile(h, avail)
+                buf += data
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if msg.get("type") == "info":
+                        info = msg
+                    elif msg.get("type") == "sensors":
+                        last, got = msg, True
+            if n == 0:
+                time.sleep(1.0)
+        win32file.WriteFile(h, b'{"cmd": "bye"}\n')
+    except pywintypes.error:
+        pass
+    finally:
+        try:
+            win32file.CloseHandle(h)
+        except Exception:
+            pass
+    if last is not None and info is not None:
+        last["info"] = info
+    return last
+
+
+def command(req, timeout=40.0):
+    """Tipli yazma komutunu yükseltilmiş yardımcıya gönderir ({"cmd": "service" | "startup_approved" | "task_enable"}).
+    Yardımcı yalnızca zamanlanmış görev (yönetici, UAC'sız) varsa ya da zaten yönetici olarak çalışıyorsa kullanılır.
+    Dönüş: {"ok": bool, "error": ...} ya da None (yardımcı yönetici değil / komutu bilmiyor → çağıran UAC'a düşer)."""
+    import pywintypes
+    import win32file
+    import win32pipe
+    c = HelperClient()
+    deadline = time.time() + timeout
+    h = c._connect()
+    if h is None:
+        if not task_exists() or not c._launch():
+            return None
+        while h is None and time.time() < deadline - timeout / 2:
+            time.sleep(0.25)
+            h = c._connect()
+    if h is None:
+        return None
+    req = dict(req, id=int(time.time() * 1000) % 1_000_000_000)
+    buf, info, result = b"", None, None
+    try:
+        win32file.WriteFile(h, b'{"cmd": "info"}\n')
+        sent = False
+        while result is None and time.time() < deadline:
+            _, avail, _ = win32pipe.PeekNamedPipe(h, 0)
+            if not avail:
+                time.sleep(0.05)
+                continue
+            _, data = win32file.ReadFile(h, avail)
+            buf += data
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get("type") == "info" and info is None:
+                    info = msg
+                    if not msg.get("admin") or req["cmd"] not in (msg.get("commands") or []):
+                        return None
+                    win32file.WriteFile(h, (json.dumps(req) + "\n").encode("utf-8"))
+                    sent = True
+                elif msg.get("type") == "result" and sent and msg.get("id") == req["id"]:
+                    result = msg
+        win32file.WriteFile(h, b'{"cmd": "bye"}\n')
+    except pywintypes.error as e:
+        log_error(f"helper command: {e!r}")
+    finally:
+        try:
+            win32file.CloseHandle(h)
+        except Exception:
+            pass
+    if result is None:
+        return {"ok": False, "error": "timeout"} if info is not None else None
+    return {"ok": bool(result.get("ok")), "error": result.get("error")}
+
+
 class HelperClient(QObject):
     """state: missing | starting | connected | disconnected | elevating"""
     info = pyqtSignal(dict)

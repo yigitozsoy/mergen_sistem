@@ -162,7 +162,7 @@ def displays(gpu_names=None):
     for i in range(np_.value):
         p = paths[i]
         t = p.targetInfo
-        d = {}
+        d = {"_src": ((p.sourceInfo.adapterId.HighPart << 32) | p.sourceInfo.adapterId.LowPart, p.sourceInfo.id)}
         sn = SOURCE_NAME()
         sn.header.type, sn.header.size = 1, ctypes.sizeof(sn)
         sn.header.adapterId, sn.header.id = p.sourceInfo.adapterId, p.sourceInfo.id
@@ -205,10 +205,19 @@ def displays(gpu_names=None):
                 serial = _wstr(e.get("SerialNumberID") or [])
                 d["serial"] = serial if serial and serial.strip("0") else None
                 d["year"] = e.get("YearOfManufacture") or None
+                d["week"] = e.get("WeekOfManufacture") if 1 <= (e.get("WeekOfManufacture") or 0) <= 53 else None
             sz = size.get(key)
             if sz and sz[0] and sz[1]:
                 d["size_cm"] = f"{sz[0]} × {sz[1]} cm"
                 d["diagonal"] = round(math.hypot(sz[0], sz[1]) / 2.54, 1)
         out.append(d)
+    # Aynı kaynağı gösteren birden çok ekran = çoğaltma (yansıtma): ikisi de (0, 0)'da; "ana ekran" değil "çoğaltılmış"
+    srcs = {}
+    for d in out:
+        srcs.setdefault(d.pop("_src", None), []).append(d)
+    for k, ds in srcs.items():
+        if k is not None and len(ds) > 1:
+            for d in ds:
+                d["cloned"] = True
     out.sort(key=lambda x: (not x.get("primary"), not x.get("internal")))
     return out

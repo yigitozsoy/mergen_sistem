@@ -2,8 +2,8 @@
 
 Sütunlar Col ile tanımlanır; görünürlük ve sıralama tercihlerde tablo adına göre saklanır (cols_<ad>, sort_<ad>).
 Rozet sütunları (badge=True) gri hap olarak çizilir (sorunlu sürücü, devre dışı başlangıç öğesi vb.)."""
-from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QRectF, QSortFilterProxyModel, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QRect, QRectF, QSortFilterProxyModel, Qt, pyqtSignal
+from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QAbstractItemView, QMenu, QStyle, QStyledItemDelegate, QTreeView
 
 from ..config import prefs
@@ -81,7 +81,7 @@ class DataModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return (Qt.AlignmentFlag.AlignRight if c.right else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter
         if role == Qt.ItemDataRole.ForegroundRole and self.muted and self.muted(r):
-            return qcolor("text3")
+            return _cached("text3")
         if role == Qt.ItemDataRole.DecorationRole and c.icon:
             return c.icon(r)
         return None
@@ -123,39 +123,91 @@ class FilterProxy(QSortFilterProxyModel):
             return str(a) < str(b)
 
 
+_COLOR_CACHE = {}
+
+
+def _cached(role):
+    """qcolor() düzenli ifade çalıştırır; hücre başına çağrılmasın diye rol + gerçek renk metnine göre önbellek."""
+    from ..theme import color
+    key = (role, color(role))
+    c = _COLOR_CACHE.get(key)
+    if c is None:
+        c = _COLOR_CACHE[key] = qcolor(role)
+    return c
+
+
 class BadgeDelegate(QStyledItemDelegate):
-    """Rozet sütunlarında metni gri hap olarak çizer (kırmızı değil — tamga ailesi kuralı)."""
+    """Hücreleri stil sayfası motorunu kullanmadan çizer (QStyleSheetStyle hücre başına ~80 µs → kaydırırken her
+    karede ~230 hücre = 20+ ms takılma). Arka plan (üzerinde / seçili), simge, hizalı ve kısaltılmış metin; rozet
+    sütunlarında metin gri hap (kırmızı değil — tamga ailesi kuralı). Görünüm stil sayfadaki DataView kuralıyla aynı."""
+    PAD = 6
+    _SEL = QStyle.StateFlag.State_Selected.value
+    _HOVER = QStyle.StateFlag.State_MouseOver.value
+    _LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+    _RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
     def __init__(self, view, cols):
         super().__init__(view)
         self.cols = cols
+        self.colors = {}
+        self._widths = {}           # metin → piksel genişliği (yazı tipi değişince temizlenir)
+        self._font_key = None
+
+    def begin_frame(self, font):
+        """Her çizim olayının başında bir kez: renkler + genişlik önbelleği (hücre başına tekrar edilmesin)."""
+        self.colors = {k: _cached(k) for k in ("selected", "hover", "text", "surface_hover")}
+        key = font.key()
+        if key != self._font_key or len(self._widths) > 20000:
+            self._font_key = key
+            self._widths = {}
 
     def paint(self, painter, option, index):
+        """Tek hücre (Qt'nin kendi yolu; DataTable satırları drawRow'da toplu çizer)."""
+        if not self.colors:
+            self.colors = {k: _cached(k) for k in ("selected", "hover", "text", "surface_hover")}
+        st = option.state.value
+        if st & self._SEL:
+            painter.fillRect(option.rect, self.colors["selected"])
+        elif st & self._HOVER:
+            painter.fillRect(option.rect, self.colors["hover"])
         c = self.cols[index.column()]
-        text = index.data(Qt.ItemDataRole.DisplayRole)
-        badge = c.badge(index.data(RowRole)) if callable(c.badge) else c.badge
-        if not badge or not text:
-            return super().paint(painter, option, index)
-        # seçim/üzerinde arka planı için boş metinle varsayılan çizim
-        opt = option.__class__(option)
-        self.initStyleOption(opt, index)
-        opt.text = ""
-        w = opt.widget
-        (w.style() if w else None).drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, w)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fm = option.fontMetrics
-        tw = fm.horizontalAdvance(text) + 16
-        h = fm.height() + 4
-        rect = QRectF(option.rect.left() + 4, option.rect.center().y() - h / 2 + 0.5, min(tw, option.rect.width() - 8), h)
-        bg = QColor(qcolor("surface_hover"))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(bg)
-        painter.drawRoundedRect(rect, h / 2, h / 2)
-        painter.setPen(qcolor("text"))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, fm.elidedText(text, Qt.TextElideMode.ElideRight,
-                                                                           int(rect.width()) - 10))
-        painter.restore()
+        r = index.data(RowRole)
+        fg = index.data(Qt.ItemDataRole.ForegroundRole)
+        self.cell(painter, option.rect, c, r, index.data(Qt.ItemDataRole.DisplayRole),
+                  fg, option.fontMetrics, index.data(Qt.ItemDataRole.DecorationRole) if c.icon else None)
+
+    def cell(self, painter, rect, c, r, text, fg, fm, icon=None):
+        x0, x1 = rect.left() + self.PAD, rect.right() - self.PAD
+        if icon is not None and not icon.isNull():
+            sz = min(16, rect.height() - 4)
+            icon.paint(painter, x0, rect.top() + (rect.height() - sz) // 2, sz, sz)
+            x0 += sz + 6
+        if not text:
+            return
+        col = self.colors
+        badge = c.badge(r) if callable(c.badge) else c.badge
+        if badge:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            tw = fm.horizontalAdvance(text) + 16
+            h = fm.height() + 4
+            rr = QRectF(x0 - 2, rect.center().y() - h / 2 + 0.5, min(tw, x1 - x0 + 4), h)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(col["surface_hover"])
+            painter.drawRoundedRect(rr, h / 2, h / 2)
+            painter.setPen(col["text"])
+            painter.drawText(rr, Qt.AlignmentFlag.AlignCenter,
+                             fm.elidedText(text, Qt.TextElideMode.ElideRight, int(rr.width()) - 10))
+            painter.restore()
+            return
+        painter.setPen(fg if fg is not None else col["text"])
+        w = x1 - x0
+        tw = self._widths.get(text)
+        if tw is None:
+            tw = self._widths[text] = fm.horizontalAdvance(text)
+        if tw > w:
+            text = fm.elidedText(text, Qt.TextElideMode.ElideRight, w)
+        painter.drawText(QRect(x0, rect.top(), w, rect.height()), self._RIGHT if c.right else self._LEFT, text)
 
 
 class DataTable(QTreeView):
@@ -179,7 +231,13 @@ class DataTable(QTreeView):
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.setItemDelegate(BadgeDelegate(self, cols))
+        self.bg_role = "bg"                 # tablo kartın üstündeyse sayfa "card" yapabilir
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)   # piksel kaydırma = blit
+        self._hover_row = -1
+        self._clip = QRect()
+        self._delegate = BadgeDelegate(self, cols)
+        self.setItemDelegate(self._delegate)
         h = self.header()
         h.setStretchLastSection(False)
         h.setSectionsMovable(True)
@@ -202,6 +260,47 @@ class DataTable(QTreeView):
         h.sortIndicatorChanged.connect(lambda i, o: prefs.set("sort_" + name, [ids[i], o.value]))
         self.doubleClicked.connect(self._double)
         self.selectionModel().selectionChanged.connect(lambda *_: self.selection_changed.emit())
+
+    def paintEvent(self, e):
+        # Görünüm alanı opak: arka planı biz doldururuz, böylece Qt kaydırırken eski pikselleri kaydırıp yalnızca
+        # açılan şeridi çizer (saydamken her adımda tüm görünüm yeniden çiziliyordu).
+        p = QPainter(self.viewport())
+        p.fillRect(e.rect(), _cached(self.bg_role))
+        p.end()
+        self._delegate.begin_frame(self.font())
+        self._hover_row = -1
+        if self.underMouse():
+            ix = self.indexAt(self.viewport().mapFromGlobal(QCursor.pos()))
+            self._hover_row = ix.row() if ix.isValid() else -1
+        self._clip = e.rect()
+        super().paintEvent(e)
+
+    def drawRow(self, painter, option, index):
+        """Satırı tek Python çağrısında çizer: veri doğrudan satır sözlüğünden (sütun başına Qt data() turu yok)."""
+        d = self._delegate
+        rect = option.rect
+        row = index.row()
+        if self.selectionModel().isRowSelected(row, QModelIndex()):
+            painter.fillRect(rect, d.colors["selected"])
+        elif row == self._hover_row:
+            painter.fillRect(rect, d.colors["hover"])
+        r = self.model_.rows[self.proxy.mapToSource(index).row()]
+        m = self.model_.muted
+        fg = _cached("text3") if m and m(r) else None
+        fm = option.fontMetrics
+        h = self.header()
+        clip = self._clip
+        top, ht = rect.top(), rect.height()
+        for i, c in enumerate(self.cols):
+            if h.isSectionHidden(i):
+                continue
+            x = h.sectionViewportPosition(i)
+            w = h.sectionSize(i)
+            if x + w < clip.left() or x > clip.right():
+                continue
+            v = c.text(r)
+            d.cell(painter, QRect(x, top, w, ht), c, r, "" if v is None else str(v), fg, fm,
+                   c.icon(r) if c.icon else None)
 
     # ---- veri
     def set_rows(self, rows):

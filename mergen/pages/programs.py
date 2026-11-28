@@ -135,7 +135,7 @@ class SubTab(QWidget):
                     rows = self.collect()
                 self._bridge.done.emit(rows)
             except Exception as e:
-                log_error(f"programs/{self.key}: {e!r}")
+                log_error(f"{self.page.key}/{self.key}: {e!r}")
                 self._bridge.failed.emit(str(e))
         threading.Thread(target=run, name="mergen-" + self.key, daemon=True).start()
 
@@ -309,10 +309,118 @@ class ProgramsTab(SubTab):
             self._bridge.failed.emit(str(e))
 
 
+# ================================================================================================ güncellemeler
+class UpdatesTab(SubTab):
+    """winget'in bildirdiği güncellemeler. Güncelleme merkezi tamga (collect/updates.py başındaki karar): tamga
+    kuruluysa oradan da yapılabilir; burada winget görünür bir konsolda çalışır, yükleyici UAC'ını kendisi sorar."""
+    key = "updates"
+    name = "updates"
+
+    def build_bar(self, bar):
+        from ..collect import updates
+        self.btn_all = QPushButton(t("upd_all"))
+        self.btn_all.setObjectName("Pill")
+        self.btn_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_all.clicked.connect(lambda: self.upgrade(None))
+        self.btn_all.setEnabled(False)
+        bar.addWidget(self.btn_all)
+        if updates.tamga_exe():
+            b = QPushButton(t("upd_tamga"))
+            b.setObjectName("Pill")
+            b.setToolTip(t("upd_tamga_tip"))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(updates.open_tamga)
+            bar.addWidget(b)
+
+    def columns(self):
+        return [
+            Col("name", "col_name", lambda r: r["name"], width=280, stretch=True),
+            Col("id", "col_pkg_id", lambda r: r["id"], width=240),
+            Col("version", "col_version", lambda r: r.get("version"), width=130),
+            Col("available", "col_available", lambda r: r.get("available"), width=130),
+            Col("source", "col_pkg_source", lambda r: r.get("source"), visible=False, width=90),
+        ]
+
+    def collect(self):
+        from ..collect import updates
+        rows, err = updates.list_upgrades()
+        if err == "missing":
+            raise RuntimeError(t("winget_missing"))
+        if err:
+            raise RuntimeError(t("winget_failed"))
+        return rows
+
+    def _on_done(self, rows):
+        super()._on_done(rows)
+        self.btn_all.setEnabled(bool(rows))
+        self.page.set_badge("updates", len(rows))
+
+    def update_status(self):
+        n = len(self.table.rows())
+        self.status.setText(t("upd_count", n=n) if n else t("upd_none"))
+
+    def activate(self, r):
+        self.upgrade([r])
+
+    def menu(self, m, r):
+        self.add(m, "upd_one", lambda: self.upgrade([r]))
+        m.addSeparator()
+        self.add(m, "search_online", lambda: actions.search_online(r["name"]))
+        self.copy_menu(m, [("col_name", r["name"]), ("col_pkg_id", r["id"])])
+
+    def upgrade(self, rows):
+        from ..collect import updates
+        if rows is None:
+            text = t("upd_confirm_all", n=len(self.table.rows()))
+            detail = "winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements"
+        else:
+            text = t("upd_confirm_one", name=rows[0]["name"], a=rows[0].get("version") or "?",
+                     b=rows[0].get("available") or "?")
+            detail = "\n".join(f'winget upgrade --id {r["id"]} --exact --accept-source-agreements '
+                               f'--accept-package-agreements' for r in rows)
+        text += "\n\n" + t("upd_console_note")
+        if updates.tamga_exe():
+            text += "\n" + t("upd_tamga_note")
+        if not actions.confirm(self, t("upd_one"), text, t("upd_one"), destructive=False, details=detail):
+            return
+        proc = updates.run_upgrades(None if rows is None else [r["id"] for r in rows])
+        if proc is not None:
+            self._watch(proc)
+
+    def _watch(self, proc):
+        def wait():
+            try:
+                proc.wait()
+            finally:
+                self._bridge.progress.emit(t("refreshing"))
+                try:
+                    self._bridge.done.emit(self.collect())
+                except Exception as e:
+                    self._bridge.failed.emit(str(e))
+        threading.Thread(target=wait, daemon=True).start()
+
+
 # ================================================================================================ başlangıç
+class _SigBridge(QObject):
+    sig = pyqtSignal(object, object)
+    finished = pyqtSignal()
+
+
 class StartupTab(SubTab):
     key = "startup"
     name = "startup"
+
+    def build_bar(self, bar):
+        self._sig_gen = 0
+        self._sigb = _SigBridge()
+        self._sigb.sig.connect(self._on_sig)
+        self._sigb.finished.connect(self._on_sig_done)
+        self.cb_hide_ms = self.check("startup_hide_ms", "startup_hide_ms", True)
+        self.cb_hide_ms.setToolTip(t("startup_hide_ms_tip"))
+        self.cb_deep = self.check("startup_deep", "startup_deep", False, slot=self.load)
+        self.cb_deep.setToolTip(t("startup_deep_tip"))
+        bar.addWidget(self.cb_hide_ms)
+        bar.addWidget(self.cb_deep)
 
     def columns(self):
         return [
@@ -321,11 +429,22 @@ class StartupTab(SubTab):
                 badge=lambda r: not r["enabled"],
                 width=110),
             Col("source", "col_source", lambda r: t("src_" + r["source"]), width=200),
+            Col("sig", "col_signature", self._sig_text, width=230,
+                badge=lambda r: (r.get("sig") or {}).get("status") in ("unsigned", "invalid", "untrusted", "missing")),
             Col("exe", "col_exe", lambda r: r.get("exe"), width=320),
             Col("command", "col_cmd", lambda r: r.get("command"), visible=False, width=360),
             Col("location", "col_location", lambda r: r.get("location"), visible=False, width=300),
             Col("disabled_at", "col_disabled_at", lambda r: r.get("disabled_at") or "", visible=False, width=150),
         ]
+
+    @staticmethod
+    def _sig_text(r):
+        sg = r.get("sig")
+        if sg is None:
+            return "…" if r.get("exe") else ""
+        if sg["status"] == "signed":
+            return sg.get("signer") or t("sig_signed")
+        return t("sig_" + sg["status"])
 
     def muted(self, r):
         return not r["enabled"]
@@ -337,7 +456,44 @@ class StartupTab(SubTab):
         except Exception as e:
             log_error(f"startup services: {e!r}")
             svcs = None
-        return startup.collect(svcs)
+        return startup.collect(svcs, deep=self.cb_deep.isChecked())
+
+    def extra_filter(self, r):
+        if not self.cb_hide_ms.isChecked():
+            return True
+        from ..collect.signature import is_microsoft
+        return not (r.get("ms_builtin") or is_microsoft(r.get("sig") or {}))
+
+    def _on_done(self, rows):
+        super()._on_done(rows)
+        self._sig_gen += 1
+        gen = self._sig_gen
+
+        def run():
+            from ..collect import signature
+            seen = {}
+            for r in list(rows):
+                if gen != self._sig_gen:
+                    return
+                exe = r.get("exe")
+                if not exe:
+                    continue
+                if exe not in seen:
+                    seen[exe] = signature.check(exe)
+                self._sigb.sig.emit(r["id"], seen[exe])
+            self._sigb.finished.emit()
+        threading.Thread(target=run, name="mergen-startup-sig", daemon=True).start()
+
+    def _on_sig(self, row_id, res):
+        self.table.model_.update_row(row_id, sig=res)
+        self._sig_pending = getattr(self, "_sig_pending", 0) + 1
+        if self._sig_pending >= 40:            # süzgeci toplu tazele (Microsoft imzalıları gizlenir)
+            self._sig_pending = 0
+            self.refilter()
+
+    def _on_sig_done(self):
+        self._sig_pending = 0
+        self.refilter()
 
     def activate(self, r):
         actions.open_folder(r.get("exe"))
@@ -346,11 +502,12 @@ class StartupTab(SubTab):
         can = r.get("toggle") is not None
         a = self.add(m, "disable" if r["enabled"] else "enable", lambda: self.toggle(r), can)
         if not can:
-            a.setToolTip(t("startup_service_hint"))
-            a.setText(t("startup_service_hint"))
+            hint = t("startup_deep_hint") if r.get("advanced") else t("startup_service_hint")
+            a.setToolTip(hint)
+            a.setText(hint)
         m.addSeparator()
         self.add(m, "open_location", lambda: actions.open_folder(r.get("exe")), r.get("exe"))
-        if r["source"].startswith("run_"):
+        if r["source"].startswith("run_") or (r.get("advanced") and str(r.get("location", "")).startswith("HKEY_")):
             self.add(m, "show_in_registry", lambda: actions.show_in_regedit(r["location"]))
         elif r["source"].startswith("folder_"):
             self.add(m, "open_startup_folder", lambda: actions.open_folder(r["location"]))
@@ -375,8 +532,10 @@ class StartupTab(SubTab):
             return
         ok = False
         if "task" in tg:
-            ok = actions.report(self, *actions.run_elevated(
-                "schtasks.exe", f'/Change /TN "{tg["task"]}" /{"ENABLE" if enable else "DISABLE"}'))
+            ok = actions.report(self, *actions.helper_or_elevated(
+                {"cmd": "task_enable", "task": tg["task"], "enabled": enable},
+                lambda: actions.run_elevated(
+                    "schtasks.exe", f'/Change /TN "{tg["task"]}" /{"ENABLE" if enable else "DISABLE"}')))
         elif tg["hive"] == "HKCU":
             try:
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, startup.APPROVED + "\\" + tg["sub"]) as k:
@@ -386,9 +545,11 @@ class StartupTab(SubTab):
                 QMessageBox.warning(self, "mergen", str(e))
         else:
             data = startup.approved_value(enable).hex()
-            ok = actions.report(self, *actions.run_elevated(
-                "reg.exe", f'add "HKLM\\{startup.APPROVED}\\{tg["sub"]}" /v "{tg["name"]}" /t REG_BINARY '
-                           f'/d {data} /f'))
+            ok = actions.report(self, *actions.helper_or_elevated(
+                {"cmd": "startup_approved", "sub": tg["sub"], "name": tg["name"], "enabled": enable},
+                lambda: actions.run_elevated(
+                    "reg.exe", f'add "HKLM\\{startup.APPROVED}\\{tg["sub"]}" /v "{tg["name"]}" /t REG_BINARY '
+                               f'/d {data} /f')))
         if ok:
             self.load()
 
@@ -458,77 +619,9 @@ class ServicesTab(SubTab):
             text += "\n" + t("svc_stop_warn")
         if not actions.confirm(self, t("svc_" + op), text, t("svc_" + op), destructive=op != "start", details=cmd):
             return
-        if actions.report(self, *actions.powershell_elevated(cmd)):
+        if actions.report(self, *actions.helper_or_elevated(
+                {"cmd": "service", "name": r["name"], "op": op}, lambda: actions.powershell_elevated(cmd))):
             self.load()
-
-
-# ================================================================================================ sürücüler
-class DriversTab(SubTab):
-    key = "drivers"
-    name = "drivers"
-    default_sort = ["problem", 1]
-
-    def build_bar(self, bar):
-        self.cb_problems = self.check("problems_only", "drivers_problems_only", False)
-        bar.addWidget(self.cb_problems)
-        b = QPushButton(t("open_devmgmt"))
-        b.setObjectName("Pill")
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.clicked.connect(lambda: actions.shell_execute("devmgmt.msc"))
-        bar.addWidget(b)
-
-    def columns(self):
-        def problem(r):
-            if not r.get("problem"):
-                return ""
-            return t(r["problem_key"]) if r.get("problem_key") else t("prob_code", code=r["problem"])
-        return [
-            Col("device", "col_device", lambda r: r["device"], width=300, stretch=True),
-            Col("problem", "col_problem", problem, sort=lambda r: r.get("problem") or 0, badge=True, width=170,
-                tip=lambda r: t("prob_code", code=r["problem"]) if r.get("problem") else None),
-            Col("class", "col_class", lambda r: r.get("class"), width=120),
-            Col("provider", "col_provider", lambda r: r.get("provider"), width=150),
-            Col("version", "col_version", lambda r: r.get("version"), width=130),
-            Col("date", "col_date", lambda r: fdate(r.get("date")), sort=lambda r: r.get("date") or "", width=95),
-            Col("inf", "col_inf", lambda r: r.get("inf"), width=120),
-            Col("sys", "col_sys", lambda r: r.get("sys"), width=300),
-            Col("store", "col_store", lambda r: r.get("store"), visible=False, width=300),
-            Col("signer", "col_signer", lambda r: r.get("signer"), visible=False, width=180),
-            Col("signed", "col_signed", lambda r: "" if r.get("signed") is None else t("yes" if r["signed"] else "no"),
-                visible=False, width=70),
-            Col("manufacturer", "col_manufacturer", lambda r: r.get("manufacturer"), visible=False, width=160),
-            Col("service", "col_service_name", lambda r: r.get("service"), visible=False, width=120),
-            Col("device_id", "col_device_id", lambda r: r.get("device_id"), visible=False, width=320),
-        ]
-
-    def collect(self):
-        from ..collect import drivers
-        return drivers.collect()
-
-    def extra_filter(self, r):
-        return not self.cb_problems.isChecked() or bool(r.get("problem"))
-
-    def update_status(self):
-        super().update_status()
-        bad = sum(1 for r in self.table.rows() if r.get("problem"))
-        if bad:
-            self.status.setText(self.status.text() + " · " + t("n_problems", n=bad))
-
-    def activate(self, r):
-        actions.open_folder(r.get("sys") or r.get("store") or r.get("inf_path"))
-
-    def menu(self, m, r):
-        self.add(m, "open_sys", lambda: actions.open_folder(r.get("sys")), r.get("sys"))
-        self.add(m, "open_inf", lambda: actions.open_folder(r.get("inf_path")), r.get("inf_path"))
-        self.add(m, "open_store", lambda: actions.open_folder(r.get("store"), select=False), r.get("store"))
-        m.addSeparator()
-        if r.get("service"):
-            self.add(m, "show_in_registry", lambda: actions.show_in_regedit(
-                "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\" + r["service"]))
-        self.add(m, "search_online", lambda: actions.search_online(
-            f'{r["device"]} {r.get("problem_key") and t(r["problem_key"]) or ""} driver'.strip()))
-        self.copy_menu(m, [("col_device", r["device"]), ("col_device_id", r.get("device_id")),
-                           ("col_sys", r.get("sys")), ("col_version", r.get("version"))])
 
 
 # ================================================================================================ yollar
@@ -698,7 +791,8 @@ class SizesTab(SubTab):
 class ProgramsPage(Page):
     key = "programs"
     icon = "apps"
-    TABS = [ProgramsTab, StartupTab, ServicesTab, DriversTab, PathsTab, SizesTab]
+    TABS = [ProgramsTab, UpdatesTab, StartupTab, ServicesTab, PathsTab, SizesTab]
+    PREF_TAB = "programs_tab"
 
     def build(self):
         chips = QHBoxLayout()
@@ -716,7 +810,13 @@ class ProgramsPage(Page):
         self.root.addSpacing(8)
         self.root.addWidget(self.stack, 1)
         self.current = None
-        self.show_tab(prefs.get("programs_tab") or "programs")
+        self.show_tab(prefs.get(self.PREF_TAB) or self.TABS[0].key)
+
+    def set_badge(self, key, n):
+        """Çipin yanında sayı (ör. "Güncellemeler 5")."""
+        c = self.chips.get(key)
+        if c is not None:
+            c.setText(t("sub_" + key) + (f"  {n}" if n else ""))
 
     def tab(self, key):
         w = self.tabs.get(key)
@@ -730,9 +830,9 @@ class ProgramsPage(Page):
 
     def show_tab(self, key):
         if key not in self.chips:
-            key = "programs"
+            key = self.TABS[0].key
         self.current = key
-        prefs.set("programs_tab", key)
+        prefs.set(self.PREF_TAB, key)
         for k, c in self.chips.items():
             c.setChecked(k == key)
         w = self.tab(key)

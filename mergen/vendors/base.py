@@ -13,6 +13,11 @@ class Vendor:
     def read(self) -> dict:
         return {}
 
+    def sensors(self, data=None):
+        """Yardımcının biçiminde tek donanım {"id", "name", "type", "sensors": [...]} ya da None. Yönetici istemeyen
+        üretici okumaları (ör. Clevo EC sıcaklıkları) PawnIO / yönetici yokken de sıcaklık gösterebilsin diye."""
+        return None
+
     def set_fan(self, *args, **kw):
         raise NotImplementedError
 

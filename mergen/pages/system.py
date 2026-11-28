@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLab
 from ..collect import fmt, report
 from ..config import CACHE_DIR, log_error, prefs, read_json, write_json
 from ..i18n import t
-from ..widgets import IconButton
+from ..widgets import IconButton, IconLabel
 from .base import Page
 
 CACHE_FILE = os.path.join(CACHE_DIR, "system.json")
@@ -72,6 +72,11 @@ class ValueLabel(QLabel):
         return self._text
 
 
+SECTION_ICONS = {"general": "computer", "cpu": "memory", "board": "board", "memory": "ram", "gpu": "gpu",
+                 "display": "monitor_icon", "storage": "storage", "network": "network", "audio": "volume_up",
+                 "usb": "usb", "bluetooth": "bluetooth", "battery": "battery"}
+
+
 class Card(QFrame):
     """Bir bölüm: başlık + Kopyala, satırlar (etiket: değer) ve alt gruplar (ör. her bellek modülü)."""
 
@@ -88,6 +93,8 @@ class Card(QFrame):
         v.setSpacing(2)
         head = QHBoxLayout()
         head.setSpacing(4)
+        head.addWidget(IconLabel(SECTION_ICONS.get(sid, "info"), 20, "text"))
+        head.addSpacing(4)
         self.title = QLabel(t("sec_" + sid))
         self.title.setObjectName("CardTitle")
         head.addWidget(self.title)
@@ -105,6 +112,8 @@ class Card(QFrame):
         self.values = []
 
     def set_data(self, data):
+        if self.blocks and data == self.data:
+            return              # tazeleme aynı veriyi getirdi: kartı yeniden kurma (sayfa kaymasın)
         self.data = data
         while self.body_lay.count():
             w = self.body_lay.takeAt(0).widget()
@@ -128,6 +137,8 @@ class Card(QFrame):
             hl.setContentsMargins(0, 8, 0, 2)
             hl.setSpacing(8)
             gtitle = fmt.text(group.get("title"))
+            if group.get("icon"):
+                hl.addWidget(IconLabel(group["icon"], 18), 0, Qt.AlignmentFlag.AlignVCenter)
             lab = QLabel(gtitle)
             lab.setObjectName("GroupTitle")
             lab.setWordWrap(True)
@@ -217,6 +228,7 @@ class CardColumns(QWidget):
         self.lay.setSpacing(14)
         self.cols = []
         self._ncols = 0
+        self._key = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(0)
@@ -225,14 +237,19 @@ class CardColumns(QWidget):
     def set_cards(self, cards):
         self.cards = cards
         self._ncols = 0
-        self.relayout()
+        self.relayout(force=True)
 
     def schedule(self):
         self._timer.start()
 
-    def relayout(self):
-        """Kartlar yeniden dağıtılır; görünürlük Card.wanted'dan gelir (arama süzgeci)."""
+    def relayout(self, force=False):
+        """Kartlar sütunlara dağıtılır; görünürlük Card.wanted'dan gelir (arama süzgeci). Sütun sayısı ve görünen
+        kartlar aynıysa yerleşim korunur: veri tazelenince kartlar sütun değiştirip sayfayı kaydırmasın."""
         n = 2 if self.width() >= 980 else 1
+        key = (n, tuple(id(c) for c in self.cards if c.wanted))
+        if not force and key == self._key:
+            return
+        self._key = key
         for c in self.cards:
             c.setParent(self)               # eski sütunlardan çıkar (sütunlar silinirken kartlar silinmesin)
             c.hide()
@@ -323,6 +340,7 @@ class SystemPage(Page):
         self._flash_timer.timeout.connect(self._restore_status)
         self._status_text = ""
 
+        self._balanced = False
         cached = read_json(CACHE_FILE)
         if cached and cached.get("cache_version") == CACHE_VERSION and cached.get("sections"):
             self._apply(cached)
@@ -365,7 +383,9 @@ class SystemPage(Page):
         if not data.get("sections"):
             return
         self.data = data
-        self.columns.schedule()
+        if not self._balanced:          # önbellek yoktu: kartlar boşken dizilmişti, bir kez dengele
+            self._balanced = True
+            self.columns.relayout(force=True)
         self._set_status(t("updated_at", t=self._when(data.get("collected")),
                            s=str(data.get("seconds", "")).replace(".", ",")))
         try:
@@ -379,7 +399,8 @@ class SystemPage(Page):
         for s in data.get("sections", []):
             if s.get("id") in self.cards:
                 self.cards[s["id"]].set_data(s)
-        self.columns.relayout()
+        self._balanced = True
+        self.columns.relayout(force=True)
 
     @staticmethod
     def _when(iso):

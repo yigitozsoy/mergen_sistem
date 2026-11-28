@@ -26,6 +26,15 @@ BRANDS = [(r"^(ABRA|TULPAR|SEMRUK|HUMA|ALBA|MARKUS)\b", "Monster Notebook"),
           (r"^EXCALIBUR\b", "Casper"), (r"^(NITRO|PREDATOR)\b", "Acer"), (r"^(ROG|TUF)\b", "ASUS")]
 
 
+# BIOS'a üretici adı yazılmamış makinelerin verdiği anlamsız adlar ("Notebook" = Clevo'nun boş alanı)
+GENERIC_MFR = {"notebook", "clevo", "system manufacturer", "system product name", "to be filled by o.e.m.",
+               "default string", "oem", "o.e.m.", "unknown", "manufacturer", "standard"}
+
+
+def generic(name):
+    return (name or "").strip().lower() in GENERIC_MFR
+
+
 def _int(v):
     try:
         return int(v)
@@ -59,6 +68,40 @@ def _odm(manufacturer, model, board_mfr):
     return brand, odm
 
 
+def _last_event(provider, event_id):
+    """System günlüğünde sağlayıcının son olayı -> (zaman, {ad: değer}) ya da (None, {})."""
+    try:
+        import win32evtlog
+        import xml.etree.ElementTree as ET
+        q = f"*[System[Provider[@Name='{provider}'] and EventID={event_id}]]"
+        h = win32evtlog.EvtQuery("System", win32evtlog.EvtQueryReverseDirection, q)
+        ev = win32evtlog.EvtNext(h, 1)
+        if not ev:
+            return None, {}
+        x = ET.fromstring(win32evtlog.EvtRender(ev[0], win32evtlog.EvtRenderEventXml))
+        ns = {"e": "http://schemas.microsoft.com/win/2004/08/events/event"}
+        tc = x.find("e:System/e:TimeCreated", ns).get("SystemTime")
+        when = datetime.datetime.fromisoformat(tc[:26].rstrip("Z") + "+00:00").astimezone().replace(tzinfo=None)
+        data = {d.get("Name"): d.text for d in x.findall("e:EventData/e:Data", ns)}
+        return when, data
+    except Exception:
+        return None, {}
+
+
+def _boot_info(boot):
+    """(açılış satırı değeri, son uyanma | None). Kernel-Boot 27: BootType 0 = tam açılış, 1 = hızlı başlatma,
+    2 = hazırda bekletmeden dönüş. Hızlı başlatmada Windows'un "son açılış"ı kapat-aç ile değişmez."""
+    when, data = _last_event("Microsoft-Windows-Kernel-Boot", 27)
+    kind = {"0": "val_boot_cold", "1": "val_boot_fast", "2": "val_boot_hibernate"}.get((data.get("BootType") or "").strip())
+    value = boot
+    if when and kind and kind != "val_boot_cold":
+        value = when                    # hızlı başlatma / hazırda bekletme: gerçek son açılış bu
+    wake, _ = _last_event("Microsoft-Windows-Power-Troubleshooter", 1)
+    if wake and value and wake < value:
+        wake = None
+    return value, kind, wake
+
+
 def general():
     cs = wmi.first("SELECT Name,Manufacturer,Model,SystemType,HypervisorPresent,PCSystemType FROM Win32_ComputerSystem")
     os_ = wmi.first("SELECT Caption,Version,BuildNumber,InstallDate,LastBootUpTime,OSArchitecture,SerialNumber "
@@ -78,6 +121,10 @@ def general():
         "OA3xOriginalProductKey")
     manufacturer, model = wmi.clean(cs.get("Manufacturer")), wmi.clean(cs.get("Model"))
     brand, odm = _odm(manufacturer, model, wmi.clean(board.get("Manufacturer")))
+    if generic(manufacturer):           # "Notebook" yerine marka (yoksa asıl üretici)
+        manufacturer = brand or odm or manufacturer
+    elif brand and brand.lower() not in manufacturer.lower():
+        manufacturer = f"{manufacturer} ({brand})"
     boot = wmi.cim_date(os_.get("LastBootUpTime"))
     up = None
     try:
@@ -85,6 +132,8 @@ def general():
         up = int(time.time() - psutil.boot_time())
     except Exception:
         pass
+    last, boot_kind, wake = _boot_info(boot)
+    fast = W.reg(W.HKLM, r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled")
     fw = W.firmware_type()
     tpm = W.tpm()
     rows = [
@@ -92,21 +141,24 @@ def general():
         row("lbl_manufacturer", manufacturer),
         row("lbl_model", model),
     ]
-    if brand:
-        rows.append(row("lbl_brand", brand))
-    if odm:
+    if odm and odm != manufacturer:
         rows.append(row("lbl_odm", odm))
     rows += [
         row("lbl_system_type", K({1: "val_desktop", 2: "val_laptop", 3: "val_workstation"}.get(
             cs.get("PCSystemType"), "val_unknown"))),
         row("lbl_serial", wmi.clean(prod.get("IdentifyingNumber")), True),
         row("lbl_uuid", wmi.clean(prod.get("UUID")), True),
-        row("lbl_windows", f"{caption} {display_ver}".strip() if display_ver else caption),
-        row("lbl_build", f"{build}.{ubr}" if build and ubr is not None else build),
+        row("lbl_windows", K("val_windows_build", name=f"{caption} {display_ver}".strip() if display_ver else caption,
+                             build=f"{build}.{ubr}" if build and ubr is not None else build) if build else caption),
         row("lbl_arch", os_.get("OSArchitecture")),
         row("lbl_install_date", DATE(wmi.cim_date(os_.get("InstallDate")))),
-        row("lbl_last_boot", DT(boot)),
+        row("lbl_last_boot", K("val_boot_kind", when=DT(last), kind=K(boot_kind)) if last and boot_kind else DT(last)),
+    ]
+    if wake:
+        rows.append(row("lbl_last_wake", DT(wake)))
+    rows += [
         row("lbl_uptime", K("val_uptime", d=up // 86400, h=up % 86400 // 3600, m=up % 3600 // 60) if up else None),
+        row("lbl_fast_startup", ON(bool(fast)) if fast is not None else None),
         row("lbl_user", getpass.getuser(), "r"),
         row("lbl_ui_language", W.ui_language()),
         row("lbl_locale", L([W.user_locale(), W.region()])),
@@ -122,6 +174,12 @@ def general():
 
 
 # ---------------------------------------------------------------------- işlemci
+def _name_ghz(name):
+    """İşlemci adındaki taban saat ("… @ 2.70GHz") MHz olarak; yoksa None."""
+    m = re.search(r"@\s*(\d+(?:\.\d+)?)\s*GHz", name or "", re.I)
+    return float(m.group(1)) * 1000 if m else None
+
+
 def cpu():
     procs = wmi.query("SELECT Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,"
                       "SocketDesignation,VirtualizationFirmwareEnabled,ProcessorId FROM Win32_Processor")
@@ -137,7 +195,7 @@ def cpu():
                                                                                     p.get("Manufacturer"))),
             row("lbl_cores", p.get("NumberOfCores")),
             row("lbl_threads", p.get("NumberOfLogicalProcessors") or os.cpu_count()),
-            row("lbl_base_clock", MHz(p.get("MaxClockSpeed") or reg.get("mhz"))),
+            row("lbl_base_clock", MHz(_name_ghz(p.get("Name")) or p.get("MaxClockSpeed") or reg.get("mhz"))),
             row("lbl_socket", wmi.clean(p.get("SocketDesignation"))),
             row("lbl_cpu_id", reg.get("identifier")),
             row("lbl_microcode", reg.get("microcode")),
@@ -154,7 +212,7 @@ def cpu():
             r.append(row("lbl_virtualization", virt))
             r.append(row("lbl_instructions", L(feats)))
         if len(procs) > 1:
-            groups.append({"title": K("val_cpu_n", n=i + 1), "rows": r})
+            groups.append({"title": K("val_cpu_n", n=i + 1), "icon": "memory", "rows": r})
         else:
             rows = r
     return rows, groups
@@ -187,8 +245,13 @@ def board():
     breg = r"HARDWARE\DESCRIPTION\System\BIOS"
     ec_major, ec_minor = W.reg(W.HKLM, breg, "ECFirmwareMajorRelease"), W.reg(W.HKLM, breg, "ECFirmwareMinorRelease")
     smb = (bios.get("SMBIOSMajorVersion"), bios.get("SMBIOSMinorVersion"))
+    bmfr = wmi.clean(bb.get("Manufacturer"))
+    if generic(bmfr):
+        _, odm = _odm(None, None, bmfr)
+        if odm:
+            bmfr = odm
     rows = [
-        row("lbl_manufacturer", wmi.clean(bb.get("Manufacturer"))),
+        row("lbl_manufacturer", bmfr),
         row("lbl_model", wmi.clean(bb.get("Product"))),
         row("lbl_version", wmi.clean(bb.get("Version"))),
         row("lbl_serial", wmi.clean(bb.get("SerialNumber")), True),
@@ -213,6 +276,29 @@ MEM_TYPES = {20: "DDR", 21: "DDR2", 24: "DDR3", 26: "DDR4", 27: "LPDDR", 28: "LP
 FORM = {8: "DIMM", 12: "SO-DIMM", 13: "SRIMM", 9: "RIMM"}
 
 
+def _slot_parts(m):
+    """"Controller0-ChannelA-DIMM0" -> ((denetleyici, kanal), yuva no 1'den) ya da (None, None)."""
+    loc = f"{m.get('DeviceLocator') or ''} {m.get('BankLabel') or ''}"
+    ch = re.search(r"channel\s*-?\s*([a-h])\b", loc, re.I) or re.search(r"\bchannel([a-h])", loc, re.I) or \
+        re.search(r"\bDIMM[\s_-]*([A-H])\d?\b", loc)
+    if not ch:
+        return None, None
+    ctl = re.search(r"controller\s*(\d+)", loc, re.I)
+    zero = re.search(r"DIMM[\s_-]*(\d)", loc, re.I)          # DIMM0, DIMM1 … (0'dan sayar)
+    one = re.search(r"DIMM[\s_-]*[A-H](\d)", loc, re.I)       # DIMM A1, DIMM_B2 … (1'den sayar)
+    n = int(zero.group(1)) + 1 if zero else (int(one.group(1)) if one else 1)
+    return (int(ctl.group(1)) if ctl else 0, ch.group(1).upper()), n
+
+
+def _channel_letters(mods):
+    """Her (denetleyici, kanal) çiftine kanal harfi. Intel 11. nesil gibi her denetleyicinin tek kanalı "A" ise
+    (Controller0-ChannelA, Controller1-ChannelA) kanallar sırayla A, B … olarak adlandırılır."""
+    pairs = sorted({p for p in (_slot_parts(m)[0] for m in mods) if p})
+    if len({c for _, c in pairs}) == len(pairs):
+        return {p: p[1] for p in pairs}
+    return {p: chr(ord("A") + i) for i, p in enumerate(pairs)}
+
+
 def memory():
     mods = wmi.query("SELECT BankLabel,DeviceLocator,Capacity,Speed,ConfiguredClockSpeed,Manufacturer,PartNumber,"
                      "SerialNumber,SMBIOSMemoryType,FormFactor,ConfiguredVoltage FROM Win32_PhysicalMemory")
@@ -227,13 +313,8 @@ def memory():
     installed = sum(_int(m.get("Capacity")) or 0 for m in mods)
     slots = sum(_int(a.get("MemoryDevices")) or 0 for a in arr)
     maxcap = sum((_int(a.get("MaxCapacityEx")) or _int(a.get("MaxCapacity")) or 0) for a in arr) * 1024
-    chans = set()
-    for m in mods:
-        loc = f"{m.get('DeviceLocator') or ''} {m.get('BankLabel') or ''}"
-        ch = re.search(r"channel\s*-?\s*([a-h])\b", loc, re.I) or re.search(r"\bchannel([a-h])", loc, re.I)
-        ctl = re.search(r"controller\s*(\d+)", loc, re.I)
-        if ch:
-            chans.add(((ctl.group(1) if ctl else "0"), ch.group(1).upper()))
+    letters = _channel_letters(mods)
+    chans = set(letters)
     channel = {1: "val_single_channel", 2: "val_dual_channel", 3: "val_triple_channel",
                4: "val_quad_channel"}.get(len(chans))
     types = {MEM_TYPES.get(m.get("SMBIOSMemoryType")) for m in mods} - {None}
@@ -250,22 +331,29 @@ def memory():
     ]
     groups = []
     for m in mods:
-        title = wmi.clean(m.get("DeviceLocator")) or wmi.clean(m.get("BankLabel")) or "—"
+        mtype = MEM_TYPES.get(m.get("SMBIOSMemoryType"))
+        maker = wmi.clean(m.get("Manufacturer"))
+        maker = None if generic(maker) or (maker or "").startswith("0") else maker
+        speed = m.get("Speed")
+        title = K("val_mem_module", maker=maker or "", size=B(m.get("Capacity")),
+                  kind=f"{mtype}-{speed}" if mtype and speed else (mtype or ""))
         volt = m.get("ConfiguredVoltage")
-        groups.append({"title": title, "rows": [
+        groups.append({"title": title, "icon": "ram", "rows": [
+            row("lbl_slot", K("val_slot", ch=letters[_slot_parts(m)[0]], n=_slot_parts(m)[1])
+                if _slot_parts(m)[0] else None),
             row("lbl_size", B(m.get("Capacity"))),
             row("lbl_mem_type", " ".join(x for x in (MEM_TYPES.get(m.get("SMBIOSMemoryType")),
                                                      FORM.get(m.get("FormFactor"))) if x) or None),
             row("lbl_speed", f"{m.get('Speed')} MT/s" if m.get("Speed") else None),
             row("lbl_configured_speed", f"{m.get('ConfiguredClockSpeed')} MT/s" if m.get("ConfiguredClockSpeed") else None),
             row("lbl_voltage", N(volt / 1000, "V", 2) if volt else None),
-            row("lbl_manufacturer", wmi.clean(m.get("Manufacturer"))),
+            row("lbl_manufacturer", maker),
             row("lbl_part_number", wmi.clean(m.get("PartNumber"))),
             row("lbl_serial", wmi.clean(m.get("SerialNumber")), True),
-            row("lbl_bank", wmi.clean(m.get("BankLabel"))),
+            row("lbl_slot_code", L([wmi.clean(m.get("DeviceLocator")), wmi.clean(m.get("BankLabel"))])),
         ]})
     for _ in range(max(0, slots - len(mods))):
-        groups.append({"title": K("val_empty_slot"), "rows": []})
+        groups.append({"title": K("val_empty_slot"), "icon": "ram", "rows": []})
     return rows, groups
 
 
@@ -301,10 +389,10 @@ def gpu(adapters):
             row("lbl_vbios", n.get("vbios")),
             row("lbl_device_id", f"{a['vendor_id']:04X}:{a['device_id']:04X}"),
         ]
-        groups.append({"title": a["name"], "rows": rows})
+        groups.append({"title": a["name"], "icon": "gpu", "rows": rows})
     if not groups:                       # DXGI yoksa (ör. çok eski sistem / uzak masaüstü) WMI'dan
         for v in vcs:
-            groups.append({"title": wmi.clean(v.get("Name")) or "—", "rows": [
+            groups.append({"title": wmi.clean(v.get("Name")) or "—", "icon": "gpu", "rows": [
                 row("lbl_driver_version", wmi.clean(v.get("DriverVersion"))),
                 row("lbl_driver_date", DATE(wmi.cim_date(v.get("DriverDate"))))]})
     return [], groups
@@ -319,7 +407,9 @@ def display(adapters):
         hdr = None
         if d.get("hdr_supported") is not None:
             hdr = K("val_hdr_on") if d.get("hdr_enabled") else (K("val_hdr_off") if d["hdr_supported"] else K("val_no"))
-        groups.append({"title": title, "badge": K("val_primary") if d.get("primary") else None, "rows": [
+        badge = K("val_duplicated") if d.get("cloned") else (K("val_primary") if d.get("primary") else None)
+        groups.append({"title": title, "badge": badge, "icon": "computer" if d.get("internal") else "monitor_icon",
+                       "rows": [
             row("lbl_manufacturer", d.get("manufacturer")),
             row("lbl_model_code", d.get("model_code")),
             row("lbl_resolution", res),
@@ -329,7 +419,8 @@ def display(adapters):
             row("lbl_color_depth", K("val_bits", n=d["bits"]) if d.get("bits") else None),
             row("lbl_connection", K("val_internal") if d.get("connection") == "internal" else d.get("connection")),
             row("lbl_physical_size", L([d["size_cm"], N(d["diagonal"], "in", 1)]) if d.get("size_cm") else None),
-            row("lbl_manufacture_year", d.get("year")),
+            row("lbl_manufacture_year", K("val_year_week", y=d["year"], w=d["week"]) if d.get("year") and d.get("week")
+                else d.get("year")),
             row("lbl_connected_gpu", d.get("gpu")),
             row("lbl_serial", d.get("serial"), True),
         ]})
@@ -368,6 +459,8 @@ def storage():
         serial = (d.get("SerialNumber") or "").strip().rstrip(".") or None
         groups.append({"title": wmi.clean(d.get("FriendlyName")) or wmi.clean(d.get("Model")) or "—",
                        "badge": K(HEALTH[d["HealthStatus"]]) if d.get("HealthStatus") in (1, 2) else None,
+                       "icon": "nvme" if bus == "NVMe" else ("usb_drive" if bus == "USB" else
+                                                             ("hdd" if media == "HDD" else "ssd")),
                        "rows": [
                            row("lbl_disk_number", num),
                            row("lbl_size", B(d.get("Size"))),
@@ -378,7 +471,7 @@ def storage():
                            row("lbl_rpm", f"{d['SpindleSpeed']} rpm" if _int(d.get("SpindleSpeed")) and
                                _int(d.get("SpindleSpeed")) < 0xFFFFFFFF else None),
                            row("lbl_volumes", L(sorted(letters.get(num, [])))),
-                           row("lbl_smart", K("val_needs_helper")),
+                           row("lbl_smart", K("val_smart_in_sensors")),
                            row("lbl_serial", serial, True),
                        ]})
     vols = []
@@ -391,8 +484,154 @@ def storage():
         r["l"] = letter                 # etiket çevrilmez: sürücü harfi
         vols.append(r)
     if vols:
-        groups.append({"title": K("val_volumes"), "rows": vols})
+        groups.append({"title": K("val_volumes"), "icon": "volume_disk", "rows": vols})
+    groups += _expansion(disks)
     return [], groups
+
+
+PCIE_LANE_MBS = {1: 250, 2: 500, 3: 985, 4: 1969, 5: 3938, 6: 7563}
+
+
+def _smbios():
+    """Ham SMBIOS tabloları: [(tip, biçimlenmiş bayt, [dizgeler])]."""
+    import ctypes
+    import struct
+    k = ctypes.windll.kernel32
+    sig = struct.unpack(">I", b"RSMB")[0]
+    n = k.GetSystemFirmwareTable(sig, 0, None, 0)
+    if not n:
+        return []
+    buf = ctypes.create_string_buffer(n)
+    if not k.GetSystemFirmwareTable(sig, 0, buf, n):
+        return []
+    data = buf.raw[8:]
+    out, i = [], 0
+    while i + 4 <= len(data):
+        typ, ln = data[i], data[i + 1]
+        if ln < 4:
+            break
+        j = i + ln
+        while j + 1 < len(data) and not (data[j] == 0 and data[j + 1] == 0):
+            j += 1
+        strs = [x.decode("latin-1", "replace").strip() for x in data[i + ln:j].split(b"\0")]
+        out.append((typ, data[i:i + ln], strs))
+        if typ == 127:
+            break
+        i = j + 2
+    return out
+
+
+def _sstr(strs, idx):
+    return strs[idx - 1] if 0 < idx <= len(strs) else ""
+
+
+SLOT_WIDTH = {0x08: 1, 0x09: 2, 0x0A: 4, 0x0B: 8, 0x0C: 12, 0x0D: 16, 0x0E: 32}
+
+
+def _root_ports():
+    """Veri yolu 0'daki PCIe köprüleri {(aygıt, işlev): örnek} ve depolama denetleyicileri {kök port: bilgi}.
+    Boş yuvanın kök portunu BIOS çoğu zaman kapatır: o zaman listede hiç görünmez."""
+    from . import devprop
+    ports, used = {}, {}
+    for d in wmi.query("SELECT Name,DeviceID,PNPClass,CompatibleID FROM Win32_PnPEntity WHERE DeviceID LIKE 'PCI%'",
+                       quiet=True):
+        inst = d.get("DeviceID") or ""
+        name = d.get("Name") or ""
+        if any(str(c).upper().endswith("CC_0604") for c in (d.get("CompatibleID") or [])):
+            m = re.search(r"bus 0, device (\d+), function (\d+)", devprop.get(inst, "location") or "")
+            if m:
+                ports[(int(m.group(1)), int(m.group(2)))] = inst
+        elif d.get("PNPClass") in ("SCSIAdapter", "HDC") and re.search(r"NVM|SATA|AHCI|RAID", name, re.I):
+            parent = devprop.get(inst, "parent")
+            if not parent:
+                continue
+            disk = None
+            for ch in devprop.get(inst, "children") or []:
+                disk = devprop.get(ch, "friendly") or devprop.get(ch, "desc")
+                if disk:
+                    break
+            used[parent.upper()] = {"name": disk or name, "gen": devprop.get(inst, "max_link_speed"),
+                                    "lanes": devprop.get(inst, "max_link_width")}
+    return ports, used
+
+
+def _pch_gen():
+    """Intel yonga setinin (PCH) PCIe nesli (tahmin): 300/400/500 serisi 3.0, 600 ve sonrası 4.0."""
+    vendor, chip, _ = _chipset()
+    if vendor != "Intel" or not chip:
+        return None
+    m = re.search(r"(\d)\d\d", chip)
+    if not m:
+        return None
+    return 3 if int(m.group(1)) <= 5 else 4
+
+
+PCH_DEVICES = {27, 28, 29}          # Intel yonga seti PCIe kök portları (CPU'nunkiler 1 ve 6)
+
+
+def _expansion(disks):
+    """Depolama genişletme: M.2 / PCIe depolama yuvaları (boş / dolu, PCIe nesli, hat sayısı, kuramsal hız) ve
+    harici depolama bağlanabilecek bağlantı noktaları."""
+    try:
+        tables = _smbios()
+    except Exception as e:
+        log_error(f"smbios: {e!r}")
+        return []
+    slots = [t for t in tables if t[0] == 9 and len(t[1]) >= 0x11]
+    storage_slots = []
+    for _, f, strs in slots:
+        name = _sstr(strs, f[4])
+        if re.search(r"SSD|M\.?2|NVME|SATA|HDD", name, re.I) or 0x13 <= f[5] <= 0x1A:
+            storage_slots.append((name, f))
+    rows = []
+    if storage_slots:
+        try:
+            ports, used = _root_ports()
+            pch_gen = _pch_gen()
+        except Exception as e:
+            log_error(f"root ports: {e!r}")
+            ports, used, pch_gen = {}, {}, None
+        free = 0
+        for name, f in storage_slots:
+            dev, fn = f[0x10] >> 3, f[0x10] & 7
+            inst = ports.get((dev, fn)) or next((v for (d_, _), v in ports.items() if d_ == dev), None)
+            occ = used.get(inst.upper()) if inst else None
+            lanes = SLOT_WIDTH.get(f[6]) or (occ or {}).get("lanes")
+            gen, guess = (occ or {}).get("gen"), False
+            if not gen and dev in PCH_DEVICES:
+                gen, guess = pch_gen, True
+            if occ is None:
+                free += 1
+            speed = None
+            if gen and lanes:
+                gbs = PCIE_LANE_MBS.get(gen, 0) * lanes / 1000
+                speed = K("val_pcie_link_guess" if guess else "val_pcie_link", gen=f"{gen}.0", lanes=lanes,
+                          gbs=N(gbs, "GB/s", 1))
+            elif lanes:
+                speed = f"PCIe x{lanes}"
+            via = K("val_via_pch") if dev in PCH_DEVICES else (K("val_via_cpu") if dev in (1, 6) else None)
+            state = K("val_slot_used", what=occ["name"]) if occ else K("val_slot_free")
+            r = row("", L([state, speed, via]))
+            r["l"] = name or "M.2"
+            rows.append(r)
+        rows.insert(0, row("lbl_storage_slots", K("val_slots_free", free=free, total=len(storage_slots))))
+    ext = []
+    for typ, f, strs in tables:
+        if typ != 8 or len(f) < 9:
+            continue
+        ext_name = _sstr(strs, f[6]) or _sstr(strs, f[4])
+        if f[8] == 0x10 or re.search(r"USB|TBT|Thunderbolt|Type.?C", ext_name, re.I):
+            ext.append(ext_name)
+        elif re.search(r"card|SD\b", ext_name, re.I):
+            ext.append(K("val_card_reader"))
+    if ext:
+        tb = any(re.search(r"TBT|Thunderbolt", x, re.I) for x in ext if isinstance(x, str))
+        rows.append(row("lbl_external_ports", L(ext)))
+        if tb:
+            rows.append(row("lbl_external_fastest", K("val_tb_speed")))
+    if not rows:
+        return []
+    return [{"title": K("val_expansion"), "icon": "slot", "rows": rows}]
 
 
 # ---------------------------------------------------------------------- ağ
@@ -481,7 +720,9 @@ def network():
             rows += [row("lbl_wifi_standard", f"{gen} ({radio})" if gen else radio),
                      row("lbl_wifi_band", wifi.get("band")), row("lbl_wifi_channel", wifi.get("channel")),
                      row("lbl_wifi_signal", wifi.get("signal")), row("lbl_ssid", wifi.get("ssid"), True)]
-        groups.append({"title": name, "badge": K("val_connected") if connected else None, "rows": rows})
+        groups.append({"title": name, "badge": K("val_connected") if connected else None,
+                       "icon": "wifi" if is_wifi else ("bluetooth" if "bluetooth" in name.lower() else "ethernet"),
+                       "rows": rows})
     return [row("lbl_hostname", socket.gethostname(), "r")], groups
 
 
@@ -489,7 +730,9 @@ def network():
 def audio():
     groups = []
     for d in wmi.query("SELECT Name,Manufacturer,Status,DeviceID FROM Win32_SoundDevice"):
-        groups.append({"title": wmi.clean(d.get("Name")) or "—", "rows": [
+        nm = wmi.clean(d.get("Name")) or "—"
+        groups.append({"title": nm, "icon": "headset" if re.search(r"headset|headphone|surround|usb audio|airpods",
+                                                                   nm, re.I) else "volume_up", "rows": [
             row("lbl_manufacturer", wmi.clean(d.get("Manufacturer"))),
             row("lbl_status", K("val_ok") if d.get("Status") == "OK" else d.get("Status"))]})
     return [], groups
@@ -504,32 +747,92 @@ GENERIC = re.compile(r"^(USB (Input|Composite|Mass Storage) Device|HID-compliant
                      r"USB Serial Device.*|Unknown USB Device.*)$", re.I)
 
 
+def _usb_icon(name, classes, d):
+    n = (name or "").lower()
+    if d.get("hub"):
+        return "hub"
+    if re.search(r"mouse|mice", n):            # fare alıcıları çoğu zaman klavye arabirimi de bildirir
+        return "mouse"
+    if "Keyboard" in classes or "keyboard" in n:
+        return "keyboard"
+    if "Mouse" in classes or re.search(r"mouse|mice|dongle|receiver", n):
+        return "mouse"
+    if "Camera" in classes or "Image" in classes or "camera" in n:
+        return "camera"
+    if "Bluetooth" in classes:
+        return "bluetooth"
+    if "DiskDrive" in classes or "USBSTOR" in classes or "storage" in n:
+        return "usb_drive"
+    if "MEDIA" in classes or "AudioEndpoint" in classes or re.search(r"audio|sound|headset", n):
+        return "headset"
+    return "usb"
+
+
 def usb():
-    devs = wmi.query("SELECT Name,DeviceID,PNPClass,Status FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB%'")
-    by = {}
+    from . import usbinfo
+    devs = wmi.query("SELECT Name,DeviceID,PNPClass,Status FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB%' "
+                     "OR DeviceID LIKE 'HID%' OR DeviceID LIKE 'USBSTOR%'")
+    classes = {}                # (VID, PID) -> {sınıf}
+    names = {}
+    roots = []                  # USB\VID_…&PID_…\seri (arabirim olmayan, aygıtın kendisi)
     for d in devs:
-        m = re.match(r"USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", d.get("DeviceID") or "", re.I)
+        did = d.get("DeviceID") or ""
+        m = re.search(r"VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", did, re.I)
         if not m:
             continue
         key = (m.group(1).upper(), m.group(2).upper())
-        e = by.setdefault(key, {"names": [], "classes": set(), "hub": False})
-        name = wmi.clean(d.get("Name")) or ""
-        if "hub" in name.lower():
-            e["hub"] = True
-        e["names"].append(name)
-        e["classes"].add(d.get("PNPClass"))
+        classes.setdefault(key, set()).add(d.get("PNPClass"))
+        nm = wmi.clean(d.get("Name")) or ""
+        if nm and not GENERIC.match(nm):
+            names.setdefault(key, nm)
+        if re.match(r"USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\", did, re.I):
+            roots.append((key, did, nm))
     groups = []
-    for (vid, pid), e in sorted(by.items()):
-        if e["hub"]:
-            continue
-        good = [n for n in e["names"] if n and not GENERIC.match(n)]
-        vendor = USB_VENDORS.get(int(vid, 16))
-        name = good[0] if good else " ".join(x for x in (vendor, e["names"][0] or "USB") if x)
-        cls = sorted(c for c in e["classes"] if c and c not in ("USB", "USBDevice"))
-        groups.append({"title": name, "rows": [
+    for key, did, nm in sorted(roots, key=lambda r: r[2].lower()):
+        try:
+            d = usbinfo.details(did)
+        except Exception as e:
+            log_error(f"usb {did}: {e!r}")
+            d = {}
+        if d.get("hub") and not d.get("user_port"):
+            continue                                    # bilgisayarın kendi iç hub'ları
+        vid, pid = key
+        cls = sorted(c for c in classes.get(key, ()) if c and c not in ("USB", "USBDevice"))
+        vendor = d.get("manufacturer") or USB_VENDORS.get(int(vid, 16))
+        title = d.get("product") or d.get("bus_desc") or names.get(key) or \
+            " ".join(x for x in (vendor, nm or "USB") if x)
+        sp = usbinfo.speed_text(d)
+        if d.get("user_port") is False:
+            port = K("val_port_internal")
+        elif d.get("type_c"):
+            port = K("val_port_typec")
+        elif d.get("port"):
+            port = K("val_port_n", n=d["port"])
+        else:
+            port = None
+        power = None
+        if d.get("max_power_ma") is not None:
+            power = K("val_self_powered") if d.get("self_powered") and not d["max_power_ma"] else \
+                f"{d['max_power_ma']} mA"
+        serial = did.rsplit("\\", 1)[-1]
+        serial = serial if serial and "&" not in serial and len(serial) >= 4 and serial.strip("0") else None
+        drv = L([d.get("service"), d.get("driver_version"), d.get("driver_provider")])
+        rev = d.get("bcd_device")
+        groups.append({"title": title, "icon": _usb_icon(title, cls, d),
+                       "badge": K("val_hub") if d.get("hub") else None, "rows": [
             row("lbl_manufacturer", vendor),
+            row("lbl_usb_version", usbinfo.usb_version(d.get("bcd_usb"))),
+            row("lbl_usb_speed", K("val_usb_speed", v=f"{sp[0]:g} Mb/s" if sp[0] < 1000 else f"{sp[0] / 1000:g} Gb/s",
+                                   name=sp[1]) if sp and sp[0] else None),
+            row("lbl_usb_port", port),
+            row("lbl_usb_power", power),
             row("lbl_device_class", L(cls)),
-            row("lbl_device_id", f"{vid}:{pid}")]})
+            row("lbl_driver", drv),
+            row("lbl_first_connected", DT(d["first_install"]) if d.get("first_install") else None),
+            row("lbl_last_connected", DT(d["last_arrival"]) if d.get("last_arrival") else None),
+            row("lbl_device_id", f"{vid}:{pid}" + (f" · rev {rev >> 8:x}.{rev & 0xFF:02x}" if rev else "")),
+            row("lbl_serial", serial, True),
+        ]})
     return [], groups
 
 
@@ -554,7 +857,7 @@ def battery():
     groups = []
     for b in bat.batteries():
         rows = [
-            row("lbl_manufacturer", b.get("manufacturer")),
+            row("lbl_manufacturer", None if generic(b.get("manufacturer")) else b.get("manufacturer")),
             row("lbl_chemistry", b.get("chemistry")),
             row("lbl_design_capacity", N(b["design"], "mWh") if b.get("design") else None),
             row("lbl_full_capacity", N(b["full"], "mWh") if b.get("full") else None),
@@ -564,9 +867,9 @@ def battery():
             row("lbl_power_state", (K("val_charging") if b.get("charging") else K("val_plugged"))
                 if b.get("ac") else (K("val_on_battery") if b.get("ac") is False else None)),
             row("lbl_voltage", N(b["voltage"] / 1000, "V", 2) if b.get("voltage") else None),
-            row("lbl_serial", b.get("serial"), True),
+            row("lbl_serial", b.get("serial") if (b.get("serial") or "").strip("0 ") else None, True),
         ]
-        groups.append({"title": b.get("name") or K("val_battery"), "rows": rows})
+        groups.append({"title": b.get("name") or K("val_battery"), "icon": "battery", "rows": rows})
     if not groups:
         return [row("lbl_battery", K("val_no_battery"))], []
     return [], groups

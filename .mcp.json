@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mergen": {
+      "command": "${LOCALAPPDATA}\Python\pythoncore-3.14-64\python.exe",
+      "args": ["-X", "utf8", "-m", "mergen.mcp"]
+    }
+  }
+}

@@ -41,7 +41,7 @@ from mergen import config, i18n, theme as T  # noqa: E402
 from mergen.config import prefs  # noqa: E402
 
 print("çekirdek")
-check("sürüm biçimi", mergen.__version__.count(".") == 2)
+check("sürüm biçimi (ana.alt, ör. 1.1)", __import__("re").fullmatch(r"\d+\.\d+", mergen.__version__) is not None)
 check("tercihler geçici klasörde", prefs.path.startswith(TMP))
 prefs.set("last_page", "programs")
 check("tercih diske yazılır", json.load(open(prefs.path, encoding="utf-8"))["last_page"] == "programs")
@@ -92,6 +92,24 @@ prefs.data["language"] = "tr"
 check("boş değer —", fmt.text(None) == "—" and fmt.text(fmt.YES(True)) == "Evet")
 check("WMI temizleme", S.wmi.clean("To Be Filled By O.E.M.") is None and S.wmi.clean("  ABRA  A5 ") == "ABRA A5")
 check("ODM: Clevo / Monster", S._odm("Notebook", "ABRA A5 V17.2", "Notebook") == ("Monster Notebook", "Clevo"))
+check("genel üretici adı tanınır", S.generic("Notebook") and S.generic("To Be Filled By O.E.M.") and not S.generic("Lenovo"))
+check("taban saat işlemci adından", S._name_ghz("11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz") == 2700.0
+      and S._name_ghz("AMD Ryzen 7 5800H") is None)
+_m = [{"DeviceLocator": "Controller0-ChannelA-DIMM0"}, {"DeviceLocator": "Controller1-ChannelA-DIMM0"}]
+check("bellek: iki denetleyicinin A kanalı = A ve B", sorted(S._channel_letters(_m).values()) == ["A", "B"])
+_m = [{"DeviceLocator": "ChannelA-DIMM0"}, {"DeviceLocator": "ChannelB-DIMM1"}, {"DeviceLocator": "DIMM A2"}]
+check("bellek: yuva numarası", [S._slot_parts(x) for x in _m] == [((0, "A"), 1), ((0, "B"), 2), ((0, "A"), 2)])
+from mergen.collect import usbinfo  # noqa: E402
+check("USB hızı: V2 bayrakları", usbinfo.speed_text({"speed": 2, "flags": 1}) == (5000, "SuperSpeed")
+      and usbinfo.speed_text({"speed": 3, "flags": 4})[0] == 10000 and usbinfo.speed_text({"speed": 1})[0] == 12
+      and usbinfo.speed_text({}) is None)
+check("USB sürümü", usbinfo.usb_version(0x0320) == "USB 3.2" and usbinfo.usb_version(0x0200) == "USB 2.0")
+check("USB simgesi", S._usb_icon("x", set(), {"hub": True}) == "hub" and S._usb_icon("G Keyboard", set(), {}) == "keyboard"
+      and S._usb_icon("NK mouse NANO dongle", {"Keyboard", "Mouse"}, {}) == "mouse"
+      and S._usb_icon("?", {"DiskDrive"}, {}) == "usb_drive" and S._usb_icon("?", set(), {}) == "usb")
+_sm = S._smbios()
+check("SMBIOS tabloları okunur", not _sm or any(t == 0 for t, _, _ in _sm))
+check("SMBIOS dizge dizini", S._sstr(["a", "b"], 2) == "b" and S._sstr(["a"], 0) == "" and S._sstr([], 3) == "")
 t0 = time.time()
 data = S.collect()
 ids = [s["id"] for s in data["sections"]]
@@ -193,7 +211,7 @@ check("görev XML: en yüksek ayrıcalık, tetikleyicisiz, kullanıcıya yalnız
 check("görev exe'si yalnızca yöneticinin yazabildiği yerde", helper_client.SECURE_EXE.lower().startswith(
     os.environ.get("ProgramFiles", r"C:\Program Files").lower()))
 
-print("cihaz (yalnızca okuma; SetDCHU_Data / WriteAppSettings / güç planı yazımı YOK)")
+print("cihaz (gerçek yazma YOK: SetDCHU_Data / güç modu / güç planı yalnızca geçersiz değerle denenir)")
 from mergen import vendors  # noqa: E402
 from mergen.collect import power  # noqa: E402
 from mergen.vendors import clevo  # noqa: E402
@@ -205,13 +223,65 @@ fans = clevo.parse_live(bytes(fake), 2)
 check("Clevo canlı arabellek çözülür", fans == [{"name": "cpu", "rpm": 4401, "duty": 73, "temp": 58},
                                               {"name": "gpu", "rpm": 3157, "duty": 57, "temp": 49}])
 check("Clevo: duran fan 0 dev/dk", clevo.rpm(0) == 0)
-check("Clevo fan / klavye yazma kapalı", _raises(clevo.vendor.set_fan) and _raises(clevo.vendor.set_keyboard))
-# set_power_mode gerçek yazma yapar: testte yalnızca geçersiz değerin yazmadan ÖNCE reddedildiği denetlenir
+# Fan: gerçek yazma ASLA. Yazma yolları sahteyle değiştirilir; geçersiz değerler hiçbir yola ulaşmamalı.
+_fw = []
+_orig_fan = (clevo.vendor._fan_write, clevo.vendor._app_write, clevo.vendor._event)
+clevo.vendor._fan_write = lambda sub, v: _fw.append(("dchu", sub, v)) or 1
+clevo.vendor._app_write = lambda pg, off, v: _fw.append(("app", pg, off, v)) or 1
+clevo.vendor._event = lambda text: _fw.append(("event", text)) or True
+check("Clevo fan: geçersiz değerler hiç yazılmaz",
+      _raises(lambda: clevo.vendor.set_fan(6), ValueError) and _raises(lambda: clevo.vendor.set_fan(5), ValueError)
+      and _raises(lambda: clevo.vendor.set_fan(0, 101), ValueError)
+      and _raises(lambda: clevo.vendor.set_fan(0, -1), ValueError) and not _fw)
+check("Clevo fan paketi: alt komut üst baytta", clevo.fan_packet(1, 1) == bytes([1, 0, 0, 1])
+      and clevo.fan_packet(14, 77) == bytes([77, 0, 0, 14])
+      and _raises(lambda: clevo.fan_packet(2, 0), ValueError) and _raises(lambda: clevo.fan_packet(1, 6), ValueError)
+      and _raises(lambda: clevo.fan_packet(14, 256), ValueError))
+_plan = clevo.fan_plan(0, 30)
+check("Clevo fan planı: ofset → mod → Control Center kaydı → OutLog",
+      [k for k, _d, _c in _plan] == ["dchu", "dchu", "app", "app", "event"]
+      and _plan[0][2] == (14, 76) and _plan[1][2] == (1, 0) and _plan[3][2] == (4, 7, 30)
+      and _plan[-1][2] == "clevocc30^113^0" and [k for k, _d, _c in clevo.fan_plan(1)] == ["dchu", "app", "event"])
+_caps_saved = clevo.vendor._caps
+clevo.vendor._caps = {"write": ["fan"], "fans": 2}
+clevo.vendor.set_fan(1)
+check("Clevo fan: en yüksek kip sahte yollarda doğru sırayla", _fw == [("dchu", 1, 1), ("app", 4, 5, 1),
+                                                                        ("event", "clevocc30^113^1")])
+clevo.vendor._caps = {"write": [], "fans": 2}
+_fw.clear()
+check("Clevo fan: yetenek yoksa yazılmaz", _raises(lambda: clevo.vendor.set_fan(0), OSError) and not _fw)
+clevo.vendor._caps = _caps_saved
+clevo.vendor._fan_write, clevo.vendor._app_write, clevo.vendor._event = _orig_fan
+check("Clevo sürücü komutu beyaz listesi", _raises(lambda: clevo.vendor._dchu_set(99, b"\0\0\0\0"), ValueError)
+      and _raises(lambda: clevo.vendor._app_write(1, 1, 2), ValueError)
+      and _raises(lambda: clevo.Clevo._event("clevocc30^999^1"), ValueError))
+check("Clevo otomatik eğri çözülür", clevo.parse_curves(bytes(16) + bytes([40, 89, 60, 122, 80, 224, 100, 255]) +
+                                                      bytes([40, 89, 0, 0, 0, 0, 0, 0]) + bytes(200), 2)
+      == [[(40, 35), (60, 48), (80, 88), (100, 100)], [(40, 35)]])
+
+# set_power_mode / set_keyboard gerçek yazma yapar: testte yalnızca geçersiz değerin yazmadan ÖNCE reddedildiği denetlenir
 check("Clevo güç modu: geçersiz değer yazılmadan reddedilir", _raises(lambda: clevo.vendor.set_power_mode(99), ValueError)
       and _raises(lambda: clevo.vendor.set_power_mode(4), ValueError))
-check("Clevo modülü yazma işlevi bağlamaz", "SetDCHU_Data" not in open(clevo.__file__, encoding="utf-8").read()
-      .split("def _lib", 1)[1].split("def _buffer", 1)[0] and "WriteAppSettings(" not in
-      open(clevo.__file__, encoding="utf-8").read())
+_kb_calls = []
+_orig_kbw = clevo.vendor._kb_write
+clevo.vendor._kb_write = lambda sub, v: _kb_calls.append((sub, v))
+check("Clevo klavye: geçersiz değerler hiç yazılmaz",
+      _raises(lambda: clevo.vendor.set_keyboard(), ValueError)
+      and _raises(lambda: clevo.vendor.set_keyboard(brightness=300), ValueError)
+      and _raises(lambda: clevo.vendor.set_keyboard(color="#12345"), ValueError)
+      and _raises(lambda: clevo.vendor.set_keyboard(brightness=10, color="mavi"), ValueError) and not _kb_calls)
+clevo.vendor._kb_write = _orig_kbw
+check("Clevo klavye: renk BB RR GG", clevo.kb_color_value("#000064") == 0x640000
+      and clevo.kb_color_value("ff8000") == 0x00FF80)
+check("Clevo klavye: yalnızca beyaz listedeki alt komut", clevo.kb_packet(0xF4, 47) == bytes([47, 0, 0, 0xF4])
+      and _raises(lambda: clevo.kb_packet(0xE0, 7), ValueError) and _raises(lambda: clevo.kb_packet(0x10, 1), ValueError))
+_src = open(clevo.__file__, encoding="utf-8").read()
+check("Clevo modülü SetDCHU_Data / WriteAppSettings'i yalnızca beyaz listeli tek yolda bağlar",
+      _src.count(".SetDCHU_Data") == 1
+      and ".SetDCHU_Data" in _src.split("def _dchu_set", 1)[1].split("def _kb_write", 1)[0]
+      and _src.count(".WriteAppSettings") == 1
+      and ".WriteAppSettings" in _src.split("def _app_write", 1)[1].split("def _integer", 1)[0]
+      and "self._set(cmd, b, 4)" in _src and "SetDCHU_DataEx" not in _src)
 _orig_dir = clevo.service_dir
 clevo.service_dir = lambda: None
 check("Clevo yoksa üretici modülü algılanmaz", vendors.detect_any() is None)
@@ -225,9 +295,180 @@ if vendors.detect_any() is not None:
     r = vendors.detect_any().read()
     check("Clevo okunur (bu makine)", r["fans"] and r["fans"][0]["rpm"] >= 0 and r["power_mode"] is not None)
 
+print("Windows ayarları (WinUtil) — sahte kayıt kökü HKCU\\Software\\mergen-test, sahte UAC; gerçek ayar değişmez")
+import winreg  # noqa: E402
+from mergen.winutil import actions as wact, engine as wu  # noqa: E402
+
+
+def _del_tree(root, sub):
+    try:
+        with winreg.OpenKey(root, sub, 0, winreg.KEY_ALL_ACCESS) as k:
+            while True:
+                try:
+                    _del_tree(root, sub + "\\" + winreg.EnumKey(k, 0))
+                except OSError:
+                    break
+        winreg.DeleteKey(root, sub)
+    except FileNotFoundError:
+        pass
+
+
+all_tw = wu.tweaks()
+check("WinUtil verisi yüklenir", len(all_tw) > 50 and wu.version() != "?")
+check("hiçbir veri dosyası internetten okunmaz", "irm " not in open(wu.__file__, encoding="utf-8").read()
+      and "christitus.com/win" not in open(wact.__file__, encoding="utf-8").read())
+_planned = 0
+for tw_ in all_tw:
+    if tw_.action or tw_.blocked:
+        continue
+    try:
+        wu.plan(tw_, option=tw_.combo_items[0] if tw_.combo_items else None)
+        wu.state(tw_)
+        _planned += 1
+    except Exception as e:
+        print("     plan hatası", tw_.id, e)
+        _planned = -999
+check("tüm ayarlar planlanır (salt okunur)", _planned > 50)
+check("OneDrive kaldırma engelli", _raises(lambda: wu.apply(["WPFTweaksRemoveOneDrive"]), PermissionError))
+
+TEST_KEY = "Software\\mergen-test"
+_del_tree(winreg.HKEY_CURRENT_USER, TEST_KEY)
+wu.redirect = TEST_KEY
+_ran = []
+
+
+def _fake_runner(script, result):
+    _ran.append(script)
+    with open(result, "w", encoding="utf-8") as f:
+        json.dump([{"id": "x", "kind": "script", "what": "sahte", "ok": True, "error": None}], f)
+    return True, 0
+
+
+try:
+    check("test kipinde gerçek UAC açılmaz", _raises(
+        lambda: wu.execute([wu.Step("x", "raw", True, text="Write-Host 1")]), PermissionError))
+    wu.elevated_runner = _fake_runner
+    tw_ = next(t for t in all_tw if t.group == "essential" and t.registry and t.services and t.invoke)
+    steps_ = wu.plan(tw_)
+    check("planda kayıt + servis + betik adımı", {s.kind for s in steps_} >= {"reg", "svc", "script"})
+    check("test kipinde yollar sahte köke gider",
+          all(wu._real(*wu.split_path(s.path))[1].startswith(TEST_KEY) for s in steps_ if s.kind == "reg"))
+    res_ = wu.apply([tw_.id], restore_point="mergen test")
+    check("uygulama sonucu tamam", res_["ok"] and res_["elevated"])
+    check("yükseltilmiş betik: geri yükleme noktası + adımlar",
+          _ran and "Checkpoint-Computer" in _ran[-1] and "Invoke-MergenStep" in _ran[-1]
+          and "Set-MergenService" in _ran[-1])
+    r0 = tw_.registry[0]
+    check("değer sahte köke yazılır", wu.same(wu.read_value(r0["Path"], r0["Name"])[1], r0["Value"], r0.get("Type")))
+    check("geri alma kaydı yazılır (eski değer: yok)",
+          wu.undo_records()[tw_.id]["registry"][0]["old"] is None)
+    check("uygulanmış ayar durumu", all(wu.same(wu.read_value(r["Path"], r["Name"])[1], r["Value"], r.get("Type"))
+                                        for r in tw_.registry))
+    res_ = wu.undo([tw_.id])
+    check("geri alma: değerler silinir", res_["ok"] and not any(wu.read_value(r["Path"], r["Name"])[0]
+                                                                for r in tw_.registry))
+    check("geri alma kaydı temizlenir", tw_.id not in wu.undo_records())
+    tg = next(t for t in all_tw if t.kind == "toggle" and t.registry and not t.invoke)
+    wu.apply([tg.id])
+    check("anahtar açılır", wu.state(tg) is True)
+    check("açık anahtar yeniden planlanmaz", wu.plan(tg) == [])
+    wu.undo([tg.id])
+    check("anahtar kapanır", wu.state(tg) is False or wu.state(tg) is None or tg.registry[0].get("DefaultState"))
+    # CLI: --yes olmadan değişiklik yok
+    from mergen.cli import NEEDS_YES, run as cli_run  # noqa: E402
+    code_, out_ = cli_run(["tweaks", "apply", tw_.id])
+    check("cli tweaks apply --yes olmadan yalnızca önizler", code_ == NEEDS_YES and "--yes" in out_
+          and not wu.read_value(r0["Path"], r0["Name"])[0])
+    code_, out_ = cli_run(["tweaks", "show", tw_.id, "--json"])
+    check("cli tweaks show json", code_ == 0 and json.loads(out_)["id"] == tw_.id)
+    # sağ tık menüsü düzenleyici (sahte kökte; klasik menü anahtarı gerçek HKCU'ya yazdığı için çağrılmaz)
+    from mergen.winutil import contextmenu as cm  # noqa: E402
+    items_ = cm.scan()
+    check("sağ tık menüsü taranır", len(items_) > 5 and all(i["kind"] in ("verb", "handler", "known") for i in items_))
+    it_ = next((i for i in items_ if i["kind"] == "handler" and i["enabled"]), None) or items_[0]
+    st_ = cm.steps_for(it_, False)
+    check("sağ tık öğesi kapatma adımı sahte köke gider", st_ and all(
+        wu._real(*wu.split_path(x.path))[1].startswith(TEST_KEY) for x in st_ if x.kind == "reg"))
+    res_ = cm.set_enabled([(it_, False)])
+    check("sağ tık öğesi kapatılır (sahte kök)", res_["ok"])
+    check("sağ tık öğesi geri açılır (sahte kök)", cm.set_enabled([(it_, True)])["ok"])
+finally:
+    wu.redirect = None
+    wu.elevated_runner = None
+    _del_tree(winreg.HKEY_CURRENT_USER, TEST_KEY)
+check("sahte kök temizlendi", not wu.read_value("HKCU:\\" + TEST_KEY, "x")[0])
+check("winget kimliği doğrulanır", _raises(lambda: wact.winget_cmd("install", "a; calc"), ValueError)
+      and wact.winget_cmd("install", "Mozilla.Firefox")[1:4] == ["install", "--id", "Mozilla.Firefox"])
+_ds = wact.dns_steps("Cloudflare", [{"index": 7, "name": "Wi-Fi"}])
+check("DNS adımı", "-InterfaceIndex 7" in _ds[0].text and "'1.1.1.1'" in _ds[0].text)
+check("DHCP adımı", "-ResetServerAddresses" in wact.dns_steps("DHCP", [{"index": 7, "name": "W"}])[0].text)
+check("Ultimate kaldırma tüm planları silmez", "restoredefaultschemes" not in wact.ULTPERF_REMOVE)
+check("Store paket adı doğrulanır", wact.remove_appx(["x; calc"])[0][1] is False)
+check("güncelleme kipi okunur", wact.update_mode() in ("default", "security", "disabled"))
+
+print("komut satırı + MCP (salt okunur)")
+from mergen import mcp  # noqa: E402
+code_, out_ = cli_run(["version"])
+check("cli version", code_ == 0 and mergen.__version__ in out_)
+code_, out_ = cli_run(["power", "--json"])
+check("cli power json", code_ == 0 and "plans" in json.loads(out_))
+code_, out_ = cli_run(["nope"])
+check("cli bilinmeyen komut", code_ == 2)
+code_, out_ = cli_run(["brightness", "50"])
+check("cli parlaklık --yes olmadan değişmez", code_ == NEEDS_YES)
+r_ = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+check("mcp initialize", r_["result"]["serverInfo"]["name"] == "mergen")
+r_ = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+_tools = {x["name"]: x for x in r_["result"]["tools"]}
+check("mcp araçları", len(_tools) >= 20 and _tools["kill_process"]["annotations"]["destructiveHint"])
+r_ = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                 "params": {"name": "set_brightness", "arguments": {"percent": 40}}})
+check("mcp yazma aracı onaysız uygulamaz", "confirm=true" in r_["result"]["content"][0]["text"])
+check("mcp bildirime cevap vermez", mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None)
+
 print("arayüz")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 app = QApplication(sys.argv)
+
+# güvenlik ağı: sahte üreticiyle (gerçek fana hiç dokunmaz)
+from mergen.vendors import fanguard  # noqa: E402
+
+
+class _FakeFanVendor:
+    name = "Sahte"
+
+    def __init__(self):
+        self.calls = []
+
+    def set_fan(self, mode, offset=0):
+        self.calls.append((mode, offset))
+
+    def fan_plan(self, mode, offset=0):
+        return clevo.Clevo.fan_plan(None, mode, offset)
+
+    def read(self):
+        return {"fans": []}
+
+
+_fv = _FakeFanVendor()
+_fg = fanguard.FanGuard(_fv)
+_fg.tripped.disconnect(_fg._notify)       # testte Windows bildirimi gösterilmez
+_fg.apply(0, 30)
+check("güvenlik ağı: özel kipte işaret konur, izleme başlar", prefs.get("fan_override", {}).get("offset") == 30
+      and _fg.timer.isActive() and _fg.active)
+_hotd = {"fans": [{"temp": 93}, {"temp": 60}]}
+check("güvenlik ağı: tek sıcak okuma yetmez", not _fg.check(_hotd) and not _fg.check({"fans": [{"temp": 70}]})
+      and not _fg.check(_hotd) and not _fg.check(_hotd))
+check("güvenlik ağı: 90 °C 3 okuma → otomatik", _fg.check(_hotd) and _fv.calls[-1] == (0, 0)
+      and not _fg.active and not _fg.timer.isActive() and not prefs.get("fan_override"))
+_fg.apply(1)
+check("güvenlik ağı: en yüksek kipte otomatiğe düşürmez", not any(_fg.check(_hotd) for _ in range(5))
+      and _fv.calls[-1] == (1, 0))
+check("güvenlik ağı: kapanışta otomatiğe döner", _fg.restore() and _fv.calls[-1] == (0, 0)
+      and not prefs.get("fan_override"))
+check("güvenlik ağı: zaten otomatikse yazmaz", not _fg.restore() and len(_fv.calls) == 4)
+_fg.timer.stop()
+check("güvenlik ağı: önceki oturum işareti yoksa açılışta bir şey yapmaz", not fanguard.restore_stale())
 from mergen import tamga_sync  # noqa: E402
 from mergen.theme import theme  # noqa: E402
 from mergen.window import MainWindow  # noqa: E402
@@ -238,7 +479,7 @@ w.show()
 app.processEvents()
 check("son sekme hatırlanır", w.current == "programs")
 keys = [c.key for c in w.page_classes]
-check("sekmeler", keys[:5] == ["system", "programs", "sensors", "performance", "processes"] and "tweaks" in keys)
+check("sekmeler", keys[:7] == ["system", "programs", "devices", "desk", "sensors", "performance", "processes"] and "tweaks" in keys)
 check("Cihaz sekmesi (Windows güç ayarları her bilgisayarda)", "device" in keys)
 for k in keys:
     w.show_page(k)
@@ -351,10 +592,11 @@ if helper_client.helper_path():
 else:
     print("  (yardımcı derlenmemiş: canlı kanal testi atlandı)")
 
+from mergen.pages.devices import RowRole as RowRole_  # noqa: E402
 # Programlar sekmesi: her alt sekme arka planda dolar, arama süzer (işlem menüleri çalıştırılmaz)
 w.show_page("programs")
 pg = w.pages["programs"]
-for key in ("programs", "startup", "services", "drivers", "paths"):
+for key in ("programs", "startup", "services", "paths"):
     pg.show_tab(key)
     tab = pg.tab(key)
     deadline = time.time() + 30
@@ -373,6 +615,72 @@ for key in ("programs", "startup", "services", "drivers", "paths"):
             print("     ", key, r.get("id"), repr(e))
             break
     check(f"sağ tık menüsü kurulur: {key}", ok_menu)
+# Güncellemeler alt sekmesi: winget çıktısı ayrıştırılır; sekme sahte listeyle (ağ yok, hiçbir şey kurulmaz)
+from mergen.collect import updates as UPD  # noqa: E402
+_wg = ("   - \r   \\ \r\n"
+       "Name                 Id                    Version   Available Source\r\n"
+       "----------------------------------------------------------------------\r\n"
+       "OBS Studio           OBSProject.OBSStudio  30.1      31.0      winget\r\n"
+       "Uzun Bir Program Adı… Some.Long.Id         1.0       1.2       winget\r\n"
+       "\r\n2 upgrades available.\r\n")
+_up = UPD.parse_upgrades(_wg)
+check("winget güncelleme çıktısı ayrıştırılır", [u["id"] for u in _up] == ["OBSProject.OBSStudio", "Some.Long.Id"]
+      and _up[0]["available"] == "31.0" and _up[1]["name"] == "Uzun Bir Program Adı")
+check("sürüm karşılaştırma", UPD.newer("0.10", "0.9") and not UPD.newer("0.3", "0.3") and UPD.newer("1.0", "0.3"))
+_real_list = UPD.list_upgrades
+UPD.list_upgrades = lambda timeout=180: (_up, "")
+pg.show_tab("updates")
+ut = pg.tab("updates")
+deadline = time.time() + 10
+while not ut.loaded and time.time() < deadline:
+    app.processEvents()
+    time.sleep(0.03)
+UPD.list_upgrades = _real_list
+check("güncellemeler sekmesi dolar", ut.loaded and len(ut.table.rows()) == 2 and ut.btn_all.isEnabled()
+      and pg.chips["updates"].text().endswith("2"))
+# Sağlık: olay sınıflama, döküm başlığı, günlük geçmiş (geçici dosya), sayfa (salt okunur)
+from mergen.collect import health as HL  # noqa: E402
+check("mavi ekran olayı", HL.classify("Microsoft-Windows-WER-SystemErrorReporting", 1001, 2,
+                                      {"param1": "0x00000116 (0xffff, 0x0)"}, "")[:3:2] == ("bsod", 0x116)
+      and "VIDEO_TDR_FAILURE" in HL.classify("Microsoft-Windows-WER-SystemErrorReporting", 1001, 2,
+                                             {"param1": "0x00000116"}, "")[1])
+check("güç düğmesi kapanması", HL.classify("Microsoft-Windows-Kernel-Power", 41, 1,
+                                           {"BugcheckCode": "0", "PowerButtonTimestamp": "1337"}, "")[1]
+      == "power_button")
+check("WHEA ölümcül / düzeltilen", HL.classify("Microsoft-Windows-WHEA-Logger", 18, 2, {}, "")[0] == "whea_fatal"
+      and HL.classify("Microsoft-Windows-WHEA-Logger", 17, 3, {}, "Component: PCI Express Endpoint")
+      == ("whea", "PCI Express Endpoint", None))
+check("bilgi düzeyi disk olayı atlanır", HL.classify("Microsoft-Windows-Ntfs", 98, 4, {}, "healthy") is None
+      and HL.classify("Some-Provider", 1, 2, {}, "") is None)
+import struct as _st  # noqa: E402
+_dmp = os.path.join(TMP, "Mini.dmp")
+with open(_dmp, "wb") as f:
+    f.write(b"PAGEDU64" + bytes(0x30) + _st.pack("<I4x4Q", 0x9F, 3, 4, 5, 6) + bytes(64))
+check("döküm başlığından hata kodu", HL.dump_bugcheck(_dmp) == (0x9F, [3, 4, 5, 6]))
+_hp = os.path.join(TMP, "health-history.json")
+import datetime as _dt  # noqa: E402
+_d0 = _dt.date.today() - _dt.timedelta(days=40)
+for i, hv in enumerate((90.0, 89.0, 82.0)):
+    HL.record(snap={"battery:BAT": {"name": "BAT", "health": hv}, "disk:X": {"name": "X", "health": "healthy"}},
+              path=_hp, today=(_d0 + _dt.timedelta(days=i * 20)).isoformat())
+_tr = {r["id"]: r for r in HL.trends(HL.load_history(_hp))}
+check("sağlık geçmişi: pil düşüşü uyarısı", _tr["battery:BAT"]["alert"] == "battery_drop"
+      and _tr["battery:BAT"]["first"] == 90.0 and _tr["disk:X"]["alert"] == "")
+check("SMART özeti", HL.smart_from_sensors({"hardware": [{"type": "Storage", "name": "SSD", "sensors": [
+    {"name": "Remaining Life", "value": 97}, {"name": "Power On Hours", "value": 1234}]}]})
+      == {"smart:SSD": {"life": 97.0, "hours": 1234.0, "name": "SSD"}})
+w.show_page("health")
+hp = w.pages["health"]
+for key in ("events", "dumps", "trend"):
+    hp.show_tab(key)
+    tab = hp.tab(key)
+    deadline = time.time() + 30
+    while not tab.loaded and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.03)
+    check(f"sağlık alt sekmesi doldu: {key}", tab.loaded)
+check("sağlık olayları okunur", isinstance(hp.tab("events").table.rows(), list))
+w.show_page("programs")
 pg.show_tab("programs")
 first = pg.tab("programs").table.rows()[0]["name"]
 w.titlebar.search.setText(first)
@@ -380,12 +688,63 @@ app.processEvents()
 pt = pg.tab("programs")
 check("programlarda arama", 0 < pt.table.visible_count() < len(pt.table.rows()))
 w.titlebar.search.setText("")
-pg.show_tab("drivers")
-dt = pg.tab("drivers")
-dt.cb_problems.setChecked(True)
-check("yalnızca sorunlu sürücüler", dt.table.visible_count() == sum(1 for r in dt.table.rows() if r.get("problem")))
-dt.cb_problems.setChecked(False)
-check("alt sekme hatırlanır", prefs.get("programs_tab") == "drivers")
+pg.show_tab("services")
+check("alt sekme hatırlanır", prefs.get("programs_tab") == "services")
+# Aygıtlar sekmesi (Aygıt Yöneticisi): ağaç dolar, sorunlu süzgeci, ayrıntı paneli ve sürücü bağlantıları (açılmaz)
+w.show_page("devices")
+dp = w.pages["devices"]
+deadline = time.time() + 30
+while not dp.loaded and time.time() < deadline:
+    app.processEvents()
+    time.sleep(0.03)
+check("aygıt ağacı doldu", dp.loaded and dp.model.rowCount() > 5 and dp.proxy.rowCount() > 5)
+_first_cls = dp.proxy.index(0, 0)
+_dev = dp.proxy.index(0, 0, _first_cls)
+dp.view.setCurrentIndex(_dev)
+app.processEvents()
+check("aygıt ayrıntısı gösterilir", dp.dlay.count() > 4 and dp._links(_dev.data(RowRole_)) is not None)
+dp.cb_problems.setChecked(True)
+_vis = sum(dp.proxy.rowCount(dp.proxy.index(i, 0)) for i in range(dp.proxy.rowCount()))
+_bad = sum(1 for r in dp.rows if (r.get("problem") or r.get("no_driver")) and (r.get("present") or dp.cb_hidden.isChecked()))
+check("yalnızca sorunlu aygıtlar", _vis == _bad)
+dp.cb_problems.setChecked(False)
+# Windows ayarları sekmesi: alt sekmeler dolar, hiçbir şey seçili gelmez, önizleme açılmadan hiçbir şey uygulanmaz
+from mergen.pages import tweaks as twp  # noqa: E402
+prefs.set("tweaks_tab", "updates")
+w.show_page("tweaks")
+tp = w.pages["tweaks"]
+for _k in ("tweaks", "prefs", "appx", "updates", "fixes", "dns"):
+    _tab = tp.tab(_k)
+    _tab.loaded = True              # arka plan yüklemesi yerine eşzamanlı doldur (yarış olmasın)
+    tp.show_tab(_k)
+    _tab.fill(_tab.collect())
+    app.processEvents()
+_tt = tp.tab("tweaks")
+check("ayarlar listesi doldu", len(twp._leaves(_tt.tree)) > 30)
+check("hiçbir ayar varsayılan seçili değil", all(not twp._checked(tp.tab(k).tree)
+                                                 for k in ("tweaks", "appx", "fixes")))
+check("tercih anahtarları doldu", tp.tab("prefs").tree.topLevelItemCount() > 10)
+check("güncelleme kipi gösterilir", bool(tp.tab("updates").current.text()))
+check("özellikler listesi", tp.tab("fixes").tree.topLevelItemCount() >= 5)
+_tt.preset.setCurrentIndex(_tt.preset.findText(i18n.t("tw_preset", name="Minimal")))
+_tt._preset(_tt.preset.currentIndex())
+check("ön ayar yalnızca işaretler", set(twp._checked(_tt.tree)) <= set(wu.presets()["Minimal"]) and twp._checked(_tt.tree))
+_shown = []
+_orig_exec = twp.PreviewDialog.exec
+twp.PreviewDialog.exec = lambda self: _shown.append(self.windowTitle()) or 0      # vazgeç
+_orig_apply = wu.apply
+wu.apply = lambda *a, **k: (_ for _ in ()).throw(AssertionError("uygulanmamalı"))
+_tt.apply()
+app.processEvents()
+check("uygula önce önizleme gösterir, vazgeçince değişmez", _shown and not tp.busy)
+twp.PreviewDialog.exec = _orig_exec
+wu.apply = _orig_apply
+_tt.clear()
+check("seçim temizlenir", not twp._checked(_tt.tree))
+tp.set_filter("telemetry")
+check("arama ayarları süzer", 0 < sum(not i.isHidden() for i in twp._leaves(_tt.tree)) < 5)
+tp.set_filter("")
+w.show_page("programs")
 pg.show_tab("sizes")
 st = pg.tab("sizes")
 st.set_root(sz_root)
@@ -445,10 +804,12 @@ while not pf.tiles and time.time() < deadline:
     app.processEvents()
     time.sleep(0.05)
 check("performans kutucukları", "cpu" in pf.tiles and "mem" in pf.tiles)
-for k in list(pf.tiles):
+_opened = []
+for k in list(pf.tiles):          # sensör kutucukları (sıcaklık / fan / güç) veri gelince belirir: anlık liste
     pf.select(k)
+    _opened.append(pf.detail.key == k or k not in pf.tiles)
     app.processEvents()
-check("performans: her kaynak ayrıntısı açılır", pf.detail.key == list(pf.tiles)[-1])
+check("performans: her kaynak ayrıntısı açılır", all(_opened) and len(_opened) >= 3)
 pf.select("cpu")
 pf.toggle_cores()
 app.processEvents()
@@ -456,6 +817,258 @@ check("performans: çekirdek başına grafik", len(pf.detail.graph_widgets) == l
 pf.toggle_cores()
 pf.set_window(300)
 check("performans: geçmiş süresi kaydedilir", prefs.get("perf_window") == 300)
+check("performans: özet kutucuğu ve ayrıntısı", "overview" in pf.tiles
+      and (pf.select("overview"), app.processEvents(), pf.detail.key == "overview")[2]
+      and len(pf.detail.graph_widgets) >= 2)
+pf.set_window(3600)
+app.processEvents()
+check("performans: 1 saatlik pencere çizilir", pf.detail.graph_widgets[0].window == 3600
+      and not pf.detail.graph_widgets[0].grab().isNull())
+pf.set_window(60)
+pf.set_opt("perf_overview", False)
+check("performans: özet kapatılabilir", "overview" not in pf.tiles and pf.selected != "overview")
+pf.set_opt("perf_overview", True)
+pf.on_hidden()
+check("performans: gizlenince sensör aboneliği biter", pf._sens is None or "perf" not in pf._sens._consumers)
+check("performans: süreç özeti örnekte", monitor().last and "top" in monitor().last
+      and set(monitor().last["top"]) == {"cpu", "mem", "disk"})
+from mergen.collect import hints as hints_  # noqa: E402
+
+
+def _fake_sample(cpu, cores, mem=40, disk=5, gpu=10):
+    return {"t": 0, "cpu": {"util": cpu, "cores": cores, "mhz": 3000, "base_mhz": 2700},
+            "mem": {"util": mem, "commit": 1, "commit_limit": 10},
+            "disks": [{"id": "0", "letters": "C:", "active": disk, "resp_ms": 1}],
+            "gpus": [{"luid": "1", "name": "GPU", "util": gpu, "ded_used": 1, "ded_total": 10}],
+            "top": {"cpu": [("oyun.exe", 1, 50.0)], "mem": [("tarayici.exe", 2, 1e9)], "disk": []}}
+
+
+_hk = lambda h: [k for k, _kw, _l in h]  # noqa: E731
+check("ipuçları: boşta sorun yok", hints_.hints([_fake_sample(5, [5, 5])] * 30) == [])
+check("ipuçları: tek çekirdek sınırı", _hk(hints_.hints([_fake_sample(30, [99, 1, 1, 1])] * 30)) == ["hint_single_thread"])
+check("ipuçları: CPU / bellek / disk / GPU",
+      set(_hk(hints_.hints([_fake_sample(95, [95, 95], mem=95, disk=99, gpu=99)] * 30)))
+      == {"hint_cpu_high", "hint_mem_high", "hint_disk_busy", "hint_gpu_bound"}
+      and hints_.hints([_fake_sample(95, [95, 95])] * 30)[0][1]["p"] == "oyun.exe")
+check("ipuçları: sıcaklık", _hk(hints_.hints([_fake_sample(5, [5])] * 30, {"cpu": 99})) == ["hint_cpu_hot"])
+from mergen import sensor_service as ss_  # noqa: E402
+_pk = ss_.pick({"hardware": [
+    {"id": "/vendor/clevo", "name": "Clevo EC", "type": "EmbeddedController", "sensors": [
+        {"id": "e1", "name": "CPU", "type": "Temperature", "value": 60.0},
+        {"id": "e2", "name": "GPU", "type": "Temperature", "value": 50.0},
+        {"id": "e3", "name": "CPU fan", "type": "Fan", "value": 3000.0}]},
+    {"id": "/intelcpu/0", "name": "Intel", "type": "Cpu", "sensors": [
+        {"id": "c0", "name": "CPU Package", "type": "Temperature", "value": 70.0},
+        {"id": "c2", "name": "CPU Core #2", "type": "Temperature", "value": 66.0},
+        {"id": "c1", "name": "CPU Core #1", "type": "Temperature", "value": 65.0},
+        {"id": "p0", "name": "CPU Package", "type": "Power", "value": 0.0}]}]})
+check("sensör seçimi: paket sıcaklığı EC'ye tercih edilir, sıfır güç gizlenir, çekirdek sırası",
+      _pk["temp"] == [("c0", "CPU"), ("e2", "GPU")] and _pk["power"] == [] and _pk["core_temp"] == ["c1", "c2"]
+      and _pk["fan"] == [("e3", "CPU")])
+w.show_page("system")
+
+# Cihazlar: toplayıcılar yalnızca okur (ses düzeyi / fare hızı testte ASLA değiştirilmez)
+print("cihazlar")
+from mergen.collect import audio as au, brands as br, inputs as inp, ports as po, wifi as wf  # noqa: E402
+check("marka: kimlikten", br.detect(None, [r"USB\VID_046D&PID_C34A\x"]) == "logitech"
+      and br.vid_of(r"PCI\VEN_10DE&DEV_25A0") == "10DE")
+check("marka: addan (HyperX, HP'den önce)", br.detect("HyperX Cloud") == "hyperx" and br.detect("HP Smart Tank") == "hp")
+check("marka: sürücü sayfası / arama (Bing yok)", br.driver_url("nvidia").startswith("https://www.nvidia.com/")
+      and "google.com" in br.driver_url(None, "Bilinmeyen Aygıt")
+      and "bing.com" not in br.driver_url(None, "x"))
+check("marka: ürünle üretici sitesinde arama, genel adla değil",
+      br.driver_url("logitech", "G502 HERO").endswith("query=G502%20HERO")
+      and "query=" not in br.driver_url("logitech", "USB Input Device"))
+check("marka: sınıfa özel sayfa", "semiconductor.samsung.com" in br.driver_url("samsung", "SSD 980", "DiskDrive"))
+check("marka: Monster / Clevo dizüstü", br.detect("ABRA A5 V17.2", (), None) == "monster"
+      and "monsternotebook" in br.driver_url("monster"))
+from mergen import actions  # noqa: E402
+from mergen.collect import drivers as drv_  # noqa: E402
+_lk = drv_.links({"device": "NVIDIA GeForce RTX 3050 Ti Laptop GPU", "class": "Display",
+                  "hwids": [r"PCI\VEN_10DE&DEV_25A0&SUBSYS_00000000"]}, "ABRA A5 V17.2", "monster")
+check("sürücü bağlantıları: yonga üreticisi → OEM → katalog", [k for k, _kw, _u in _lk]
+      == ["drv_link_vendor", "drv_link_oem", "drv_link_catalog"] and "nvidia.com" in _lk[0][2]
+      and "monsternotebook" in _lk[1][2] and "VEN_10DE%26DEV_25A0" in _lk[2][2])
+_lk = drv_.links({"device": "HID-compliant mouse", "manufacturer": "Microsoft", "hwids": [r"HID\VID_ABCD&PID_0001"]})
+check("sürücü bağlantıları: genel Windows aygıtı Microsoft'a eşlenmez", [k for k, _kw, _u in _lk] == ["drv_link_catalog"])
+check("varsayılan tarayıcı komutu ayrıştırılır", actions._split_command(
+      '"C:\\Windows\\System32\\cmd.exe" --single-argument %1', "https://a.b/?x=1&y=2")
+      == ["C:\\Windows\\System32\\cmd.exe", "--single-argument", "https://a.b/?x=1&y=2"]
+      and actions._split_command('"C:\\yok\\tarayici.exe" %1', "https://a") is None)
+check("marka yazılımı kurulu mu", br.software_installed("logitech", ["Logitech G HUB"]) is True
+      and br.software_installed("jbl", []) is None)
+check("kanal düzeni adı", au.layout_name(2, 3) == "Stereo" and "7.1" in au.layout_name(8, 0x63F))
+eps_ = au.endpoints()
+check("ses uç noktaları okunur", isinstance(eps_, list) and all({"id", "flow", "name"} <= set(e) for e in eps_))
+check("Wi-Fi bilgisi okunur", isinstance(wf.info(), list) and wf.quality_text(-50) == "excellent")
+check("giriş ayarları okunur", inp.mouse_speed() in range(1, 21) and set(inp.keyboard()) == {"delay", "speed"})
+pc_ = po.collect([])
+check("girişler toplanır", set(pc_) == {"ports", "groups", "source"} and all("kind" in x for x in pc_["ports"]))
+from mergen.pages import desk as dk  # noqa: E402
+from mergen.collect import bediz as bz  # noqa: E402
+# sahte bediz durum dosyaları (geçici LOCALAPPDATA): taze A1 yazdırıyor, 2 saat önce yazılmış P1S
+bz_dir = os.path.join(TMP, "bediz", "Widgets", "State")
+os.makedirs(bz_dir, exist_ok=True)
+now_ = time.time()
+for serial_, model_, saved_, state_ in (("A1TEST0001", "A1", now_ - 30, "printing"),
+                                        ("P1STEST002", "P1S", now_ - 7200, "idle")):
+    with open(os.path.join(bz_dir, serial_ + ".json"), "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "savedAt": int(saved_), "serial": serial_, "name": "Test " + model_, "model": model_,
+                   "url": f"bediz://printer/{serial_}", "link": "online", "state": state_, "progress": 40,
+                   "updatedAt": int(now_ - 60), "endsAt": int(now_ + 3600), "remainingMinutes": 61,
+                   "temps": [{"label": "Nozzle", "value": "220°", "target": "220°", "kind": "nozzle"}],
+                   "ams": {"title": "AMS Lite A", "humidity": None}, "tint": "#c4c4c4"}, f)
+with open(os.path.join(bz_dir, "default.json"), "w", encoding="utf-8") as f:
+    json.dump({"v": 1, "serial": "A1TEST0001"}, f)
+bzp = {p_["serial"]: p_ for p_ in bz.printers()}
+check("bediz: durum dosyaları okunur (default.json atlanır)", set(bzp) == {"A1TEST0001", "P1STEST002"})
+check("bediz: taze dosya çevrimiçi, ilerleme ilerler",
+      bzp["A1TEST0001"]["link"] == "online" and 40 <= bzp["A1TEST0001"]["progress"] <= 99
+      and bzp["A1TEST0001"]["remaining"] in (60, 61))
+check("bediz: eski savedAt çevrimdışı", bzp["P1STEST002"]["link"] == "offline" and bzp["P1STEST002"]["stale"])
+check("bediz: bozuk / eski sürüm dosya yok sayılır", bz.parse({"v": 0, "serial": "x"}) is None and bz.parse(None) is None)
+from mergen.desk3d import models as d3m  # noqa: E402
+check("3B yazıcı biçimi modele göre", [d3m.printer3d_shape(x) for x in ("P1S", "X1C", "P1P", "A1", "A1 mini", "?")]
+      == ["enclosed", "enclosed", "open_box", "open_frame", "open_frame", "enclosed"])
+w.show_page("desk")
+dkp = w.pages["desk"]
+deadline = time.time() + 40
+while dkp.data is None and time.time() < deadline:
+    app.processEvents()
+    time.sleep(0.05)
+check("cihazlar sayfası doldu", dkp.data is not None and isinstance(dkp.data.get("external"), list))
+check("masa: her cihaz için kart", len(dkp.scene.cards) == len(dkp.data["external"]))
+dkp.set_view("2d")
+app.processEvents()
+dkp.scene.repaint()
+check("masa: bilgisayar parçaları tıklanabilir", {h[1] for h in dkp.scene.hot} >= {"screen", "internal"})
+for kind_, pl_ in [("screen", None), ("wifi", None), ("bluetooth", None), ("internal", "keyboard"),
+                   ("internal", "touchpad")] + [("device", d) for d in dkp.data["external"]] +         [("port", x) for x in dkp.data["ports"]]:
+    dkp.show_detail(kind_, pl_)
+    app.processEvents()
+check("masa: her ayrıntı paneli açılır", dkp.dlay.count() > 1)
+dkp.on_hidden()
+check("masa: gizlenince canlı parçalar durur", not dkp.live and not dkp.timer.isActive())
+check("masa: ad süzgeci", (dkp.set_filter("zzzz-yok"), all(not c.isVisible() for c in dkp.scene.cards))[1])
+dkp.set_filter("")
+check("Clevo yazma çağrısı yalnızca klavye ışığında", "SetDCHU_Data" not in open(dk.__file__, encoding="utf-8").read())
+
+# ---- 3B masa
+from mergen.widgets import scene3d as s3  # noqa: E402
+cam_ = s3.Camera()
+cam_.target, cam_.dist, cam_.yaw, cam_.pitch = (0.0, 0.0, 0.0), 100.0, 0.0, 30.0
+pr_ = s3.Projector(cam_, 800, 600)
+pt_, z_ = pr_((0.0, 0.0, 0.0))
+check("3B: hedef nokta ekran ortasına düşer", abs(pt_.x() - 400) < 1e-6 and abs(pt_.y() - 300) < 1e-6
+      and abs(z_ - 100) < 1e-6)
+check("3B: sağdaki nokta sağa, yukarıdaki yukarı", pr_((10.0, 0, 0))[0].x() > 400 and pr_((0, 10.0, 0))[0].y() < 300)
+bx_ = s3.box(-1, 0, -1, 1, 2, 1, "body").compute_normals()
+check("3B: kutu normalleri dışa bakar", all(s3.dot(f.normal, s3.sub(s3.centroid([bx_.v[i] for i in f.idx]),
+                                                                   (0, 1, 0))) > 0 for f in bx_.f))
+cyl_ = s3.cylinder(0, 0, 1, 0, 2, "body").compute_normals()
+tub_ = s3.tube(s3.arc((0, 0, 0), 5, 0, 180), 0.5, "body").compute_normals()
+check("3B: silindir / tüp normalleri dışa bakar",
+      all(s3.dot(f.normal, s3.sub(s3.centroid([cyl_.v[i] for i in f.idx]), (0, 1, 0))) > 0 for f in cyl_.f)
+      and len(tub_.f) > 20)
+sc_ = s3.Scene3D()
+sc_.resize(800, 600)
+far_ = s3.Model("far", s3.box(-5, 0, -40, 5, 10, -30, "body"))
+near_ = s3.Model("near", s3.box(-5, 0, 30, 5, 10, 40, "body"))
+sc_.set_models([near_, far_])
+fr_ = sc_.build_frame()
+check("3B: arka yüzler ayıklanır (önden kutunun 3'ten çok yüzü görünmez)",
+      sum(1 for it in fr_ if it[4] is near_) <= 3)
+order_ = [it[4].id for it in fr_]
+check("3B: derinlik sırası (uzak önce çizilir)", order_.index("far") < order_.index("near"))
+models_ok = []
+for k_ in d3m.KINDS:
+    m_ = d3m.build(k_, {"brand": "logitech", "bediz": {"model": "P1S", "progress": 30, "light": "#c4c4c4"}})
+    models_ok.append(len(m_.f) > 5)
+lap_, pp_ = d3m.laptop([({"kind": "usb_a"}, "left", 0.0)], "intel", ["nvidia"])
+check("3B: her tür modeli yüz üretir", all(models_ok) and len(lap_.f) > 50 and len(pp_) == 1)
+v3 = dkp.scene3d
+dkp.set_view("3d")
+dkp.load()                                  # sayfa önceden yüklenmiş olabilir: bediz dosyalarıyla tazele
+deadline = time.time() + 40
+while (dkp._busy or not any(d["id"].startswith("bediz:") for d in dkp.data["external"])) \
+        and time.time() < deadline:
+    app.processEvents()
+    time.sleep(0.05)
+dkp.resize(1400, 900)
+app.processEvents()
+img_ = v3.grab().toImage()
+bgc_ = img_.pixelColor(2, img_.height() - 2)
+check("3B: sahne çizilir (boş değil)", any(img_.pixelColor(x, y) != bgc_ for x in range(0, img_.width(), 23)
+                                          for y in range(0, img_.height(), 23)))
+check("3B: bediz yazıcıları masada", {"bediz:A1TEST0001", "bediz:P1STEST002"} <= {m_.id for m_ in v3.models})
+check("3B: çevrimdışı bediz yazıcısı hayalet", next(m_ for m_ in v3.models if m_.id == "bediz:P1STEST002").ghost)
+lapm_ = next(m_ for m_ in v3.models if m_.id == "laptop")
+scr_ = next(f for f in lapm_.mesh.f if f.pick == "screen")
+hit_ = v3.hit(v3.projector()(s3.centroid([lapm_.mesh.v[i] for i in scr_.idx]))[0])
+check("3B: dizüstünün ekran merkezine isabet = laptop", hit_ is not None and hit_[0].id == "laptop"
+      and hit_[1] == "screen")
+got_ = []
+v3.picked.connect(lambda k, p: got_.append(k))
+v3.model_clicked.emit("laptop", "screen")
+check("3B: tıklama ayrıntıyı açar (picked)", got_ == ["screen"] and dkp.current == ("screen", None))
+v3.cam.yaw, v3.cam.pitch, v3.cam.zoom = 99, 5, 9
+v3.cam.clamp()
+check("3B: döndürme / yakınlaşma sınırlı", (v3.cam.yaw, v3.cam.pitch, v3.cam.zoom) == (40.0, 20.0, 1.8))
+v3.reset_view()
+check("3B: görünüm sıfırlanır", (v3.cam.yaw, v3.cam.pitch, v3.cam.zoom) == v3.home)
+# elle eklenen öğeler (desk_items)
+it_ = dk.add_manual_item("printer3d", "Elle P1S", "P1S")
+dkp._refresh_manual()
+mid_ = "manual:" + it_["id"]
+check("masa: elle eklenen öğe sahnede", any(m_.id == mid_ for m_ in v3.models)
+      and any(c.dev["id"] == mid_ for c in dkp.scene.cards))
+pos0_ = next(m_ for m_ in v3.models if m_.id == mid_).lo
+dk.move_manual_item(mid_)
+dkp._refresh_manual()
+check("masa: yer değiştir", prefs.get("desk_items")[0]["slot"] == 1
+      and next(m_ for m_ in v3.models if m_.id == mid_).lo != pos0_)
+dkp.show_detail("device", next(d for d in dkp.data["external"] if d["id"] == mid_))
+dkp.show_detail("device", next(d for d in dkp.data["external"] if d["id"] == "bediz:A1TEST0001"))
+check("masa: 3B yazıcı ayrıntısı açılır", dkp.dlay.count() > 3)
+dk.remove_manual_item(mid_)
+dkp._refresh_manual()
+check("masa: elle eklenen öğe kaldırılır", not prefs.get("desk_items") and not any(m_.id == mid_ for m_ in v3.models))
+# biçimler, kasa, özelleştirme
+check("3B: her biçim yüz üretir", all(len(d3m.build(k_, {"style": s_}).f) > 5
+                                      for k_, ss_ in d3m.STYLES.items() for s_ in ss_))
+check("3B: AirPods → kulak içi biçimi", d3m.auto_style("headset", {"name": "AirPods Pro"}) == "earbuds"
+      and d3m.style_of("headset", {"name": "AirPods Pro", "style": "studio"}) == "studio")
+hp_ = {"kind": "hdmi"}
+lapb_, ppb_ = d3m.laptop([(hp_, "back", 0.0)], "intel", ["nvidia"])
+check("3B: HDMI dizüstünün arkasında", ppb_[id(hp_)][2] < 0)
+for cool_ in d3m.COOLING:
+    tw_, twp_ = d3m.tower([(hp_, "back", 0.0)], "nvidia", 2, cool_, "intel")
+    check(f"3B: kasa ({cool_}) cam + iç parçalar", any(f.alpha < 1 for f in tw_.f)
+          and any(f.zorder < 0 for f in tw_.f) and any(f.pick == "screen" for f in tw_.f) and id(hp_) in twp_)
+ext0_ = next((d for d in dkp.data["external"] if d.get("kind") in d3m.STYLES and not d.get("manual")), None)
+if ext0_:
+    nf0_ = len(next(m_ for m_ in v3.models if m_.id == ext0_["id"]).mesh.f)
+    alt_ = next(s_ for s_ in d3m.STYLES[ext0_["kind"]] if s_ != d3m.style_of(ext0_["kind"], ext0_))
+    dkp._set_style(ext0_, alt_)
+    check("masa: biçim seçimi uygulanır", prefs.get("desk_styles")[ext0_["id"]] == alt_
+          and next(d for d in dkp.data["external"] if d["id"] == ext0_["id"])["style"] == alt_)
+    dkp._hide(ext0_)
+    check("masa: cihaz gizlenir", ext0_["id"] in prefs.get("desk_hidden")
+          and not any(m_.id == ext0_["id"] for m_ in v3.models))
+dk.set_pc_pref(form="tower", cooling="liquid")
+dkp._refresh_manual()
+check("masa: kasa görünümü", any(f.zorder < 0 for f in next(m_ for m_ in v3.models if m_.id == "laptop").mesh.f))
+dkp._toggle_show("labels")
+check("masa: etiketler kapatılır", not v3.show_labels)
+dkp._reset_desk()
+check("masa: sıfırla", not prefs.get("desk_hidden") and not prefs.get("desk_styles") and v3.show_labels
+      and dk.pc_pref()["form"] == "auto" and (not ext0_ or any(m_.id == ext0_["id"] for m_ in v3.models)))
+v3.set_filter("zzzz-yok")
+check("3B: ad süzgeci", not any(m_.id.startswith("bediz:") for m_ in v3.models if isinstance(m_.id, str)))
+v3.set_filter("")
+dkp.set_view("2d")
+check("masa: görünüm tercihi", prefs.get("desk_view") == "2d" and dkp.stack.currentIndex() == 1)
+dkp.set_view("3d")
 w.show_page("system")
 
 w.titlebar.search.setText("intel")
@@ -479,6 +1092,199 @@ w.close()
 app.processEvents()
 monitor().stop()
 check("pencere konumu kaydedilir", bool(json.load(open(prefs.path, encoding="utf-8")).get("window_geometry")))
+
+# Güç sekmesi — dizüstünün içi (3B): sıcaklık rengi, model kurulumu, yandan hava çıkışı, çizim, canlandırma adımı
+from mergen.widgets import laptop3d as L3  # noqa: E402
+check("ısı rengi: bilinmiyor = serin gri", L3.heat_color(None).name() == L3.heat_color(20).name())
+check("ısı rengi: sıcak kırmızıya kayar", L3.heat_color(95).red() > L3.heat_color(40).red())
+_li = L3.LaptopInterior()
+_li.resize(700, 440)
+_li.set_data({"cpu": {"temp": 80, "load": 50}, "gpu": {"temp": 60, "load": 10},
+              "fans": [{"name": "cpu", "rpm": 4000, "duty": 70, "temp": 80},
+                       {"name": "gpu", "rpm": 3000, "duty": 50, "temp": 60}],
+              "battery": {"percent": 55, "health": 90, "charging": True}})
+_ids = {m.id for m in _li.models}
+check("3B iç: parçalar kurulur", {"cpu", "gpu", "fan_cpu", "fan_gpu", "battery"} <= _ids)
+_l, _r = L3.air_pos(-11.4, -6.2, -1, 0.99, 0.5), L3.air_pos(11.4, -6.2, 1, 0.99, 0.5)
+check("3B iç: hava işlemci fanından sola, ekran kartı fanından sağa çıkar", _l[0] < -L3.W and _r[0] > L3.W)
+_li._tick()
+check("3B iç: çizim boş değil", not _li.grab().isNull())
+_li.set_data({})
+check("3B iç: veri yokken de kurulur (pil yok)", any(m.id == "battery" for m in _li.models))
+_li.stop()
+_li.deleteLater()
+
+print("tepsi + mini pencere (tepsi simgesi oluşturulmaz)")
+from mergen import tray as TRY  # noqa: E402
+from PyQt6.QtCore import Qt  # noqa: E402
+check("tepsi simgesi çizilir", not TRY.tray_pixmap("62").isNull() and not TRY.tray_pixmap("100", True).isNull())
+_rd = TRY.readings({"cpu": {"util": 10.0}, "mem": {"util": 50.0}, "gpus": [{"util": 3.0}, {"util": 7.0}]},
+                   {"hardware": [{"type": "Cpu", "name": "X", "sensors": [
+                       {"id": "/cpu/0/temperature/0", "name": "CPU Package", "type": "Temperature", "value": 66.0}]}]})
+check("tepsi okumaları", _rd["cpu"] == 10.0 and _rd["gpu"] == 7.0 and _rd["cpu_t"] == 66.0 and _rd["fan"] is None)
+
+
+class _FakeCtl:
+    def show_window(self):
+        pass
+
+
+_ov = TRY.Overlay(_FakeCtl())
+_ov.set_data(_rd)
+check("mini pencere üstte ve çizilir", bool(_ov.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+      and not _ov.grab().isNull() and _ov.height() == 16 + 20 * len(_ov.lines()))
+_ov.close()
+check("tepsi denetleyicisi kurulmadı (smoke)", TRY.controller() is None)
+
+import shutil  # noqa: E402
+import time  # noqa: E402
+import winreg  # noqa: E402
+
+print("temizlik (yalnızca geçici klasördeki sahte dosyalar silinir)")
+from mergen.collect import cleanup as CL  # noqa: E402
+check("temizlik: ad parçaları", CL.tokens("ANSYS Inc") == {"ansys"} and "modrinth" in CL.tokens("ModrinthApp")
+      and {"adobe", "dunamis"} <= CL.tokens("com.adobe.dunamis"))
+_inf = CL.inf_info('[Version]\nClass=Net\nProvider=%Mfg%\nDriverVer=03/01/2024,1.2.3.4\n[Strings]\nMfg="Acme Corp"\n')
+check("temizlik: .inf bilgisi", _inf == {"provider": "Acme Corp", "class": "Net", "date": "03/01/2024",
+                                         "version": "1.2.3.4"})
+check("temizlik: sürücü betiği yalnızca oemNN.inf", CL.driver_script(["oem12.inf", "x.inf; rm", "OEM3.INF"])
+      == "pnputil.exe /delete-driver oem12.inf\npnputil.exe /delete-driver OEM3.INF")
+_tmpd = tempfile.mkdtemp(prefix="mergen-clean-")
+_old, _new = os.path.join(_tmpd, "a", "old.tmp"), os.path.join(_tmpd, "a", "new.tmp")
+os.makedirs(os.path.dirname(_old))
+for _f in (_old, _new):
+    open(_f, "w").write("x" * 10)
+os.utime(_old, (time.time() - 3 * 86400, time.time() - 3 * 86400))
+check("temizlik: yalnızca 24 saatten eski dosya silinir", CL.delete_files([_old, _new], min_age=86400) == (10, 1)
+      and os.path.exists(_new) and not os.path.exists(_old))
+
+print("imza denetimi (ağ yok)")
+from mergen.collect import signature as SG  # noqa: E402
+_np = SG.check(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "notepad.exe"))
+check("imza: Windows dosyası imzalı (katalog dahil)", _np["status"] == "signed" and SG.is_microsoft(_np))
+check("imza: imzasız dosya", SG.check(_new)["status"] in ("unsigned", "error"))
+check("imza: olmayan dosya", SG.check(os.path.join(_tmpd, "yok.exe"))["status"] == "missing")
+
+print("başlangıç (derin tarama, salt okunur)")
+from mergen.collect import startup as STU  # noqa: E402
+_deep = STU.collect(deep=True)
+check("başlangıç: derin taramada gelişmiş konumlar", any(r.get("source") in ("winlogon", "driver", "service_win",
+                                                                            "ifeo", "active_setup", "lsa")
+                                                     for r in _deep))
+
+print("süreç ayrıntıları (bu süreç; hiçbir şey sonlandırılmaz)")
+from mergen.pages.procdetail import ProcDetailDialog  # noqa: E402
+_pd = ProcDetailDialog(None, {"pid": os.getpid(), "name": "python.exe", "exe": sys.executable})
+check("süreç ayrıntıları: pencere kurulur", not _pd.grab().isNull())
+_pd.deleteLater()
+
+print("kurallar (saf mantık; motor başlatılmaz, hiçbir eylem çalışmaz)")
+from mergen import rules as RU  # noqa: E402
+_r = {"id": "t", "when": {"type": "temp", "value": 85, "secs": 30, "below": 75}, "do": []}
+_st = {}
+_seq = []
+for _v, _tt in ((80, 0), (86, 1), (90, 20), (88, 32), (78, 40), (74, 50)):
+    _st["active"] = RU.condition(_r, {"cpu_t": _v, "now": _tt}, _st)      # motor gibi: etkinliği tut
+    _seq.append(_st["active"])
+check("kural: sıcaklık gecikme + histerezis", _seq == [False, False, False, True, True, False])
+check("kural: uygulama koşulu", RU.condition({"when": {"type": "app", "value": "Game.exe; obs64.exe"}},
+                                             {"procs": {"obs64.exe"}}, {}))
+check("kural: pil / fiş", RU.condition({"when": {"type": "battery"}}, {"ac": False}, {})
+      and not RU.condition({"when": {"type": "ac"}}, {"ac": None}, {}))
+_c, _a = RU.describe({"when": {"type": "app", "value": "game.exe"}, "do": [{"type": "fan_max"}, {"type": "notify"}]})
+check("kural: özet metni", "game.exe" in _c and len(_a) == 2)
+check("kural motoru kurulmadı (smoke)", RU.engine(create=False) is None)
+
+print("harici ekran (DDC/CI) — yalnızca okuma")
+from mergen.collect import ddc as DDC  # noqa: E402
+check("DDC: yalnızca parlaklık / kontrast yazılabilir", _raises(lambda: DDC.set_vcp("x", 0x60, 1), ValueError))
+
+print("yazılım fan eğrisi (saf mantık; fan yazılmaz)")
+from mergen.vendors import fancurve as FC  # noqa: E402
+_auto = [[(40, 35), (60, 48), (80, 88), (100, 100)]]
+check("eğri: ara değer", FC.interp([[40, 0], [80, 100]], 60) == 50 and FC.interp([[40, 10]], 20) == 10)
+check("eğri: ofset = istenen − otomatik (5'e yukarı)", FC.wanted_offset([[40, 50], [80, 100]], _auto,
+                                                                         [{"temp": 60}]) == 30)
+check("eğri: otomatiğin altı istenemez", FC.wanted_offset([[40, 0], [80, 10]], _auto, [{"temp": 70}]) == 0)
+check("eğri: sıcaklık yoksa yazma yok", FC.wanted_offset([[40, 0]], _auto, [{"temp": None}]) is None)
+_h = FC.Hysteresis(0, down_secs=20)
+check("eğri: artış hemen, azalış 20 sn sonra",
+      [_h.step(w, tt) for w, tt in ((10, 0), (20, 3), (10, 6), (10, 15), (10, 27))] == [10, 20, None, None, 10])
+check("eğri: noktalar doğrulanır", FC.clean_points([[90, 50], [40, 80], ["x", 1]]) == [[40, 80], [90, 80]]
+      and FC.clean_points([[50, 50]]) == FC.DEFAULT_POINTS)
+check("eğri: varsayılan otomatiğin üstünde", all(d >= FC.interp(_auto[0], c) for c, d in FC.boosted(_auto)))
+check("eğri denetleyicisi çalışmıyor (smoke)", FC.controller(create=False) is None or not FC.controller(create=False).running)
+
+
+class _FakeVendor:
+    name = "fake"
+
+    def __init__(self):
+        self.calls = []
+        self.data = {"fans": [{"name": "cpu", "temp": 70, "rpm": 3000, "duty": 50}]}
+
+    def capabilities(self):
+        return {"curves": _auto, "settable_fan_modes": [0, 1]}
+
+    def read(self):
+        return self.data
+
+    def set_fan(self, mode, offset=0):
+        self.calls.append((mode, offset))
+
+    def fan_plan(self, mode, offset=0):
+        return []
+
+
+from mergen.vendors.fanguard import FanGuard  # noqa: E402
+_fv = _FakeVendor()
+_fg = FanGuard(_fv)
+_fcc = FC.CurveController(_fg)
+_fcc.timer.start()                     # start() tercih yazar ve okur; burada okuma elle verilir
+_fcc._on_read(_fv.data)                # 70 °C: istenen eğri(70) − otomatik(70)
+_want = FC.wanted_offset(_fcc.config()["points"], _auto, _fv.data["fans"])
+check("eğri denetleyicisi: ofset güvenlik ağından yazılır", _fv.calls == [(0, _want)] and _fg.offset == _want)
+_fcc.stop(restore=True)
+check("eğri durunca otomatiğe döner", _fv.calls[-1] == (0, 0) and not _fg.active)
+
+print("OneDrive (YALNIZCA sahte kayıt kökü HKCU\\Software\\mergen-test\\Explorer + geçici klasör)")
+from mergen.winutil import onedrive as OD  # noqa: E402
+_OBASE = r"Software\mergen-test\Explorer"
+_prof = tempfile.mkdtemp(prefix="mergen-prof-")
+_odr = os.path.join(_prof, "OneDrive")
+os.makedirs(os.path.join(_odr, "Desktop", "a"))
+os.makedirs(os.path.join(_odr, "Documents"))
+open(os.path.join(_odr, "Desktop", "x.txt"), "w").write("hello")
+open(os.path.join(_odr, "Desktop", "a", "y.bin"), "wb").write(os.urandom(3000))
+open(os.path.join(_odr, "Documents", "d.txt"), "w").write("doc")
+os.makedirs(os.path.join(_prof, "Documents"))
+open(os.path.join(_prof, "Documents", "d.txt"), "w").write("farklı içerik")
+with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _OBASE + r"\User Shell Folders") as _k:
+    winreg.SetValueEx(_k, "Desktop", 0, winreg.REG_EXPAND_SZ, r"%USERPROFILE%\OneDrive\Desktop")
+    winreg.SetValueEx(_k, "Personal", 0, winreg.REG_EXPAND_SZ, r"%USERPROFILE%\OneDrive\Documents")
+with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _OBASE + r"\Shell Folders") as _k:
+    winreg.SetValueEx(_k, "Desktop", 0, winreg.REG_SZ, os.path.join(_odr, "Desktop"))
+_octx = OD.Ctx(base=_OBASE, profile=_prof, roots=[_odr], undo_path=os.path.join(_prof, "undo.json"))
+check("OneDrive: sahte kök test kipinde", _octx.test)
+_opl = {p["key"]: p for p in OD.plan(_octx, {"desktop", "documents"})}
+check("OneDrive: çakışmada durur", "conflicts" in _opl["documents"]["blocked"])
+check("OneDrive: kaldırma engelli (klasörler OneDrive'da)", OD.removal_check(_octx).get("folders_in_onedrive"))
+_om = OD.move(_octx, _opl["desktop"])
+check("OneDrive: kopyala → doğrula → yol değişir", _om["ok"]
+      and os.path.exists(os.path.join(_prof, "Desktop", "a", "y.bin"))
+      and OD.folders(_octx)[0]["raw"] == r"%USERPROFILE%\Desktop")
+check("OneDrive: kaynak dosyalar yerinde (varsayılan)", os.path.exists(os.path.join(_odr, "Desktop", "x.txt")))
+check("OneDrive: engelli klasör taşınmaz", not OD.move(_octx, _opl["documents"])["ok"]
+      and open(os.path.join(_prof, "Documents", "d.txt"), encoding="utf-8").read() == "farklı içerik")
+check("OneDrive: kayıt defteri geri alınır", OD.undo_registry(_octx) == 2
+      and OD.folders(_octx)[0]["raw"] == r"%USERPROFILE%\OneDrive\Desktop")
+for _sub in (r"\User Shell Folders", r"\Shell Folders", ""):
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, _OBASE + _sub)
+    except OSError:
+        pass
+shutil.rmtree(_prof, ignore_errors=True)
+shutil.rmtree(_tmpd, ignore_errors=True)
 
 print()
 if fails:

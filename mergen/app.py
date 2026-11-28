@@ -4,7 +4,7 @@ import os
 import sys
 import traceback
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication
 
@@ -30,6 +30,8 @@ def selfcheck():
         import mergen
         for m in pkgutil.walk_packages(mergen.__path__, "mergen."):
             importlib.import_module(m.name)
+        importlib.import_module("PyQt6.QtMultimedia")         # Cihazlar: ses / kamera denemesi
+        importlib.import_module("PyQt6.QtMultimediaWidgets")
         for f in ("logo.ico", "logo.png"):
             if not os.path.isfile(config.asset(f)):
                 raise FileNotFoundError(f)
@@ -56,8 +58,27 @@ def _send(msg):
     return False
 
 
-def _already_running():
-    return _send(b"show")
+def _already_running(page=None):
+    return _send(b"page:" + page.encode() if page else b"show")
+
+
+def send_page(page=None):
+    """Komut satırı: çalışan mergen'i öne getirir (ve sekmeye geçirir). mergen kapalıysa False."""
+    from PyQt6.QtCore import QCoreApplication
+    if QCoreApplication.instance() is None:
+        send_page.app = QCoreApplication([])
+    return _already_running(page)
+
+
+def _attach_console():
+    """Pencereli (PyInstaller) exe'de komut satırı çıktısı: çağıran konsola bağlan (yönlendirilmişse dokunma)."""
+    if getattr(sys, "frozen", False) and ctypes.windll.kernel32.AttachConsole(-1):
+        for name, mode in (("stdout", "w"), ("stderr", "w"), ("stdin", "r")):
+            if getattr(sys, name) is None:
+                try:
+                    setattr(sys, name, open("CONOUT$" if mode == "w" else "CONIN$", mode, encoding="utf-8"))
+                except OSError:
+                    pass
 
 
 def _bring_to_front(win):
@@ -78,12 +99,20 @@ def main(argv=None):
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     if "--selfcheck" in argv:
         return selfcheck()
+    if len(argv) > 1 and argv[1] == "--cli":          # mergen.exe --cli <komut> … (python -m mergen.cli ile aynı)
+        _attach_console()
+        from .cli import main as cli_main
+        return cli_main(argv[2:])
+    if len(argv) > 1 and argv[1] == "--mcp":          # MCP sunucusu (stdio)
+        from .mcp import main as mcp_main
+        return mcp_main()
+    page = next((a.split("=", 1)[1] for a in argv if a.startswith("--page=")), None)
     app = QApplication(argv)
     app.setApplicationName("mergen")
     if "--quit" in argv:              # kurulum / kaldırma: çalışan mergen'i kapat
         _send(b"quit")
         return 0
-    if _already_running():
+    if _already_running(page):
         return 0
 
     QLocalServer.removeServer(SERVER_NAME)
@@ -99,7 +128,11 @@ def main(argv=None):
 
     from .window import MainWindow
     win = MainWindow()
-    if "--tray" not in argv:          # tepsi simgesi sonraki aşamalarda; şimdilik yalnızca gizli başlar
+    if page and page in [c.key for c in win.page_classes]:
+        win.show_page(page)
+    from . import tray
+    ctl = tray.install(app, win, force_tray="--tray" in argv)   # --tray: pencere gizli, tepsi simgesi görünür
+    if "--tray" not in argv:
         if prefs.get("window_maximized"):
             win.showMaximized()
         else:
@@ -115,6 +148,11 @@ def main(argv=None):
             if b"quit" in data:
                 win.close()
                 app.quit()
+            elif data.startswith(b"page:"):
+                key = data[5:].strip().decode("utf-8", "ignore")
+                if key in [c.key for c in win.page_classes]:
+                    win.show_page(key)
+                _bring_to_front(win)
             elif b"show" in data:
                 _bring_to_front(win)
         s.readyRead.connect(on_read)
@@ -124,7 +162,28 @@ def main(argv=None):
     if prefs.get("sensors_alert") or prefs.get("sensors_csv"):     # sekme açılmasa da uyarı / CSV çalışsın
         sensor_service.service()
 
+    def health_daily():               # pil / disk sağlığı günlük geçmişi (günde bir, arka planda)
+        import threading
+        from .pages.health import record_daily
+        threading.Thread(target=record_daily, name="mergen-health", daemon=True).start()
+    QTimer.singleShot(90_000, health_daily)
+
+    from . import rules
+    rules.start_if_enabled()          # kural motoru yalnızca açıksa (varsayılan kapalı)
+
+    from .vendors import fanguard
+    fanguard.restore_stale()          # önceki oturum çöktüyse fan otomatik dışında kalmış olabilir
+    from .vendors import fancurve
+    QTimer.singleShot(8000, fancurve.resume_if_enabled)   # yazılım fan eğrisi açıksa sürer (varsayılan kapalı)
+
     def on_quit():
+        fc = fancurve.controller(create=False)
+        if fc is not None:
+            fc.pause()                # eğri tercihte açık kalır; fanı aşağıda güvenlik ağı otomatiğe döndürür
+        g = fanguard.guard(create=False)
+        if g is not None:
+            g.restore()               # mergen'in ayarladığı fan kipi uygulamayla birlikte biter
+        ctl.stop()
         monitor().stop()
         if sensor_service._service is not None:
             sensor_service._service.stop()

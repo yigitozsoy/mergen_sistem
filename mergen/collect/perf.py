@@ -19,6 +19,8 @@ class SystemSampler:
         add("cpu_cores", r"\Processor Information(*)\% Processor Utility")
         add("cpu_perf", r"\Processor Information(_Total)\% Processor Performance")
         add("cpu_freq", r"\Processor Information(_Total)\Processor Frequency")
+        add("core_perf", r"\Processor Information(*)\% Processor Performance")      # çekirdek başına saat
+        add("core_freq", r"\Processor Information(*)\Processor Frequency")
         add("procs", r"\System\Processes")
         add("threads", r"\System\Threads")
         add("handles", r"\Process(_Total)\Handle Count")
@@ -76,10 +78,21 @@ class SystemSampler:
         if total is None:
             total = psutil.cpu_percent()
         perf, freq = c.value("cpu_perf"), c.value("cpu_freq")
+        core_mhz = {}
+        cf = c.array("core_freq")
+        for inst, v in c.array("core_perf").items():
+            if "_Total" in inst or inst not in cf:
+                continue
+            try:
+                g, n = inst.split(",")
+                core_mhz[(int(g), int(n))] = v * cf[inst] / 100
+            except ValueError:
+                continue
         boot = psutil.boot_time()
         out["cpu"] = {
             "util": min(100.0, total or 0.0),
             "cores": [cores[k] for k in sorted(cores)],
+            "cores_mhz": [core_mhz.get(k) for k in sorted(cores)] if core_mhz else [],
             "mhz": (perf * freq / 100) if perf and freq else None,
             "base_mhz": freq,
             "procs": int(c.value("procs") or 0) or len(psutil.pids()),
