@@ -569,30 +569,26 @@ def _pch_gen():
 PCH_DEVICES = {27, 28, 29}          # Intel yonga seti PCIe kök portları (CPU'nunkiler 1 ve 6)
 
 
-def _expansion(disks):
-    """Depolama genişletme: M.2 / PCIe depolama yuvaları (boş / dolu, PCIe nesli, hat sayısı, kuramsal hız) ve
-    harici depolama bağlanabilecek bağlantı noktaları."""
-    try:
-        tables = _smbios()
-    except Exception as e:
-        log_error(f"smbios: {e!r}")
-        return []
-    slots = [t for t in tables if t[0] == 9 and len(t[1]) >= 0x11]
-    storage_slots = []
-    for _, f, strs in slots:
+def storage_slots():
+    """SMBIOS'tan depolama genişletme yapısı (Sistem kartı ve yükseltme danışmanı ortak kullanır).
+    -> {"slots": [{name, used_by, gen, lanes, guess, via ("pch"/"cpu"/None), gbs}], "external": [ad], "tb": bool}"""
+    tables = _smbios()
+    out = {"slots": [], "external": [], "tb": False}
+    storage = []
+    for typ, f, strs in tables:
+        if typ != 9 or len(f) < 0x11:
+            continue
         name = _sstr(strs, f[4])
         if re.search(r"SSD|M\.?2|NVME|SATA|HDD", name, re.I) or 0x13 <= f[5] <= 0x1A:
-            storage_slots.append((name, f))
-    rows = []
-    if storage_slots:
+            storage.append((name, f))
+    if storage:
         try:
             ports, used = _root_ports()
             pch_gen = _pch_gen()
         except Exception as e:
             log_error(f"root ports: {e!r}")
             ports, used, pch_gen = {}, {}, None
-        free = 0
-        for name, f in storage_slots:
+        for name, f in storage:
             dev, fn = f[0x10] >> 3, f[0x10] & 7
             inst = ports.get((dev, fn)) or next((v for (d_, _), v in ports.items() if d_ == dev), None)
             occ = used.get(inst.upper()) if inst else None
@@ -600,34 +596,53 @@ def _expansion(disks):
             gen, guess = (occ or {}).get("gen"), False
             if not gen and dev in PCH_DEVICES:
                 gen, guess = pch_gen, True
-            if occ is None:
-                free += 1
-            speed = None
-            if gen and lanes:
-                gbs = PCIE_LANE_MBS.get(gen, 0) * lanes / 1000
-                speed = K("val_pcie_link_guess" if guess else "val_pcie_link", gen=f"{gen}.0", lanes=lanes,
-                          gbs=N(gbs, "GB/s", 1))
-            elif lanes:
-                speed = f"PCIe x{lanes}"
-            via = K("val_via_pch") if dev in PCH_DEVICES else (K("val_via_cpu") if dev in (1, 6) else None)
-            state = K("val_slot_used", what=occ["name"]) if occ else K("val_slot_free")
-            r = row("", L([state, speed, via]))
-            r["l"] = name or "M.2"
-            rows.append(r)
-        rows.insert(0, row("lbl_storage_slots", K("val_slots_free", free=free, total=len(storage_slots))))
-    ext = []
+            out["slots"].append({
+                "name": name or "M.2", "used_by": (occ or {}).get("name") if occ else None, "gen": gen,
+                "lanes": lanes, "guess": guess, "via": "pch" if dev in PCH_DEVICES else ("cpu" if dev in (1, 6) else None),
+                "gbs": PCIE_LANE_MBS.get(gen, 0) * lanes / 1000 if gen and lanes else None,
+                "sata": bool(re.search(r"SATA|HDD", name or "", re.I)) and not re.search(r"NVME|PCIE", name or "", re.I)})
     for typ, f, strs in tables:
         if typ != 8 or len(f) < 9:
             continue
         ext_name = _sstr(strs, f[6]) or _sstr(strs, f[4])
         if f[8] == 0x10 or re.search(r"USB|TBT|Thunderbolt|Type.?C", ext_name, re.I):
-            ext.append(ext_name)
+            out["external"].append(ext_name)
         elif re.search(r"card|SD\b", ext_name, re.I):
-            ext.append(K("val_card_reader"))
+            out["external"].append("card")
+    out["tb"] = any(re.search(r"TBT|Thunderbolt", x, re.I) for x in out["external"])
+    return out
+
+
+def _expansion(disks):
+    """Depolama genişletme: M.2 / PCIe depolama yuvaları (boş / dolu, PCIe nesli, hat sayısı, kuramsal hız) ve
+    harici depolama bağlanabilecek bağlantı noktaları."""
+    try:
+        info = storage_slots()
+    except Exception as e:
+        log_error(f"smbios: {e!r}")
+        return []
+    rows = []
+    if info["slots"]:
+        free = 0
+        for sl in info["slots"]:
+            if not sl["used_by"]:
+                free += 1
+            speed = None
+            if sl["gbs"]:
+                speed = K("val_pcie_link_guess" if sl["guess"] else "val_pcie_link", gen=f"{sl['gen']}.0",
+                          lanes=sl["lanes"], gbs=N(sl["gbs"], "GB/s", 1))
+            elif sl["lanes"]:
+                speed = f"PCIe x{sl['lanes']}"
+            via = {"pch": K("val_via_pch"), "cpu": K("val_via_cpu")}.get(sl["via"])
+            state = K("val_slot_used", what=sl["used_by"]) if sl["used_by"] else K("val_slot_free")
+            r = row("", L([state, speed, via]))
+            r["l"] = sl["name"]
+            rows.append(r)
+        rows.insert(0, row("lbl_storage_slots", K("val_slots_free", free=free, total=len(info["slots"]))))
+    ext = [K("val_card_reader") if x == "card" else x for x in info["external"]]
     if ext:
-        tb = any(re.search(r"TBT|Thunderbolt", x, re.I) for x in ext if isinstance(x, str))
         rows.append(row("lbl_external_ports", L(ext)))
-        if tb:
+        if info["tb"]:
             rows.append(row("lbl_external_fastest", K("val_tb_speed")))
     if not rows:
         return []

@@ -68,7 +68,7 @@ COMMANDS = {
     "version": ("version", "sürüm", "version"),
     "help": ("help", "bu liste", "this list"),
 }
-PAGES = ("system", "programs", "devices", "sensors", "performance", "processes", "device", "tweaks")
+PAGES = ("system", "doctor", "programs", "devices", "sensors", "performance", "processes", "device", "tweaks")
 
 
 # ------------------------------------------------------------------------------------------------ yardımcılar
@@ -631,6 +631,13 @@ HANDLERS = {"summary": _summary, "system": _system, "sensors": _sensors, "perf":
             "driver": _driver, "power": _power, "brightness": _brightness, "clevo": _clevo, "tweaks": _tweaks,
             "open": _open}
 
+from . import cli_doctor as _doc  # noqa: E402  (IT aracı komutları: checkup, suspicious, install …)
+
+HANDLERS.update(_doc.HANDLERS)
+_tail = {k: COMMANDS.pop(k) for k in ("open", "version", "help")}
+COMMANDS.update(_doc.COMMANDS)
+COMMANDS.update(_tail)
+
 
 def help_text():
     w = max(len(u) for u, _, _ in COMMANDS.values())
@@ -687,4 +694,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # -m mergen.cli: modül __main__ olarak yüklenir; cli_doctor "mergen.cli"yi ayrıca yükler → _Fail sınıfı iki kopya
+    # olurdu. Tek kopya için paketteki modülün main()'i çalıştırılır.
+    from mergen import cli as _pkg
+    sys.exit(_pkg.main())

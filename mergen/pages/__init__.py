@@ -3,6 +3,7 @@ from .cleanup import CleanupPage
 from .desk import DeskPage
 from .device import DevicePage
 from .devices import DevicesPage
+from .doctor import DoctorPage
 from .health import HealthPage
 from .performance import PerformancePage
 from .processes import ProcessesPage
@@ -11,4 +12,4 @@ from .sensors import SensorsPage
 from .system import SystemPage
 from .tweaks import TweaksPage
 
-PAGES = [SystemPage, ProgramsPage, DevicesPage, DeskPage, SensorsPage, PerformancePage, ProcessesPage, HealthPage, CleanupPage, DevicePage, TweaksPage]
+PAGES = [SystemPage, DoctorPage, ProgramsPage, DevicesPage, DeskPage, SensorsPage, PerformancePage, ProcessesPage, HealthPage, CleanupPage, DevicePage, TweaksPage]

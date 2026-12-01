@@ -126,6 +126,57 @@ TOOLS = {
     "tweak_undo": ("Restore the values saved before a tweak was applied. Without confirm=true only previews.",
                    _schema({"names": {"type": "array", "items": _S}, "confirm": _B}, ["names"]),
                    lambda a: ["tweaks", "undo"] + _words(a, "names") + _flag(a, "confirm", "yes"), True),
+    # ---- IT aracı (Teşhis sekmesi)
+    "checkup": ("Full PC check-up: security (Defender, firewall, UAC), suspicious processes / crypto-miners, background "
+                "resource hogs, disk space and health, crashes (blue screens, WHEA), startup bloat, cleanable files, "
+                "pending program updates. Returns a 0-100 score and findings with the mergen command that fixes or "
+                "details each. quick=true skips the slow steps (event log, cleanup scan, winget). Takes ~5-20 s.",
+                _schema({"quick": _B, "include_ok": _B}),
+                lambda a: ["checkup"] + _flag(a, "quick") + _flag(a, "include_ok", "all"), False),
+    "security_status": ("Microsoft Defender / other antivirus, real-time protection, definition age, last scan, "
+                        "firewall profiles, UAC and Defender threat history.", _schema(), lambda a: ["security"], False),
+    "suspicious_processes": ("Scan running processes for malware / hidden crypto-miner signs: known miner names, mining "
+                             "pool URLs or algorithms in the command line, connections to pool ports, Windows process "
+                             "names running from the wrong folder or look-alike names, executables in Temp / Downloads, "
+                             "invalid signatures, obfuscated PowerShell, unsigned windowless processes using GPU/CPU. "
+                             "Heuristic: a score, not a verdict.", _schema({"include_minor": _B}),
+                             lambda a: ["suspicious"] + _flag(a, "include_minor", "all"), False),
+    "resource_hogs": ("Measure for a few seconds which processes use the most CPU, GPU (per engine), memory and disk, "
+                      "and whether they have a window (background vs app).",
+                      _schema({"seconds": _I, "top": _I, "background_only": _B, "per_process": _B}),
+                      lambda a: ["hogs"] + _val(a, "seconds", "secs") + _val(a, "top") +
+                      _flag(a, "background_only", "background") + _flag(a, "per_process", "all"), False),
+    "upgrade_advice": ("What disk / memory can be bought for this PC: free M.2 slots with PCIe generation and lanes, "
+                       "SATA vs NVMe, Thunderbolt for external drives, memory type / form factor / speed, used and free "
+                       "slots, BIOS maximum, suggested sizes and exact specs to search for.", _schema(),
+                       lambda a: ["upgrade-advice"], False),
+    "list_bundles": ("Curated quick-install bundles of common programs (winget ids): basic, office, comm, dev, it, net, "
+                     "runtime, media. check_installed marks the ones already installed.", _schema({"check_installed": _B}),
+                     lambda a: ["bundles"] + _flag(a, "check_installed", "installed"), False),
+    "install_programs": ("Install programs with winget: bundle keys (e.g. 'basic', 'dev') and/or winget ids "
+                         "(e.g. 'Git.Git'). Already installed ones are skipped. Without confirm=true only previews. "
+                         "Can take minutes.", _schema({"names": {"type": "array", "items": _S}, "confirm": _B}, ["names"]),
+                         lambda a: ["install"] + _words(a, "names") + _flag(a, "confirm", "yes"), True),
+    "program_updates": ("List installed programs that have an update in winget.", _schema(), lambda a: ["updates"], False),
+    "apply_updates": ("Update programs with winget: ids from program_updates, or all=true. Without confirm=true only "
+                      "previews.", _schema({"ids": {"type": "array", "items": _S}, "all": _B, "confirm": _B}),
+                      lambda a: ["updates", "apply"] + _words(a, "ids") + _flag(a, "all") + _flag(a, "confirm", "yes"),
+                      True),
+    "defender_scan": ("Run a Microsoft Defender scan: quick (waits, a few minutes), full (starts in a console window and "
+                      "returns), or file (path). Without confirm=true only previews.",
+                      _schema({"kind": {"type": "string", "enum": ["quick", "full", "file"]}, "path": _S, "confirm": _B},
+                              ["kind"]),
+                      lambda a: ["defender-scan", a["kind"]] + _words(a, "path") + _flag(a, "confirm", "yes"), True),
+    "cleanup_scan": ("Cleanable files by category (temp files, browser / shader caches, crash dumps, Windows Update "
+                     "cache, recycle bin…) with sizes; 'admin' ones only from the app.", _schema(),
+                     lambda a: ["cleanup"], False),
+    "cleanup_run": ("Delete the given cleanup categories (keys from cleanup_scan; empty = every non-admin category). "
+                    "Locked / recent temp files are skipped. Without confirm=true only previews.",
+                    _schema({"categories": {"type": "array", "items": _S}, "confirm": _B}),
+                    lambda a: ["cleanup", "run"] + _words(a, "categories") + _flag(a, "confirm", "yes"), True),
+    "health_summary": ("Crash / stability summary from the event log: blue screens, unexpected shutdowns, WHEA hardware "
+                       "errors, GPU driver resets, disk errors, app crashes; battery / disk health alerts.",
+                       _schema({"days": _I}), lambda a: ["health"] + _val(a, "days"), False),
 }
 
 

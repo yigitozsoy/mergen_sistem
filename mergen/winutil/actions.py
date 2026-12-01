@@ -358,8 +358,8 @@ def store_url(store_id):
 
 # ------------------------------------------------------------------------------------------------ winget
 def winget_path():
-    p = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WindowsApps", "winget.exe")
-    return p if os.path.exists(p) else None
+    from ..collect.updates import winget_exe
+    return winget_exe()
 
 
 def apps():

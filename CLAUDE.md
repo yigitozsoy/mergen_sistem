@@ -324,6 +324,7 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
 8. ✅ (2026-11-24, 0.2) **Paketleme:** PyInstaller + Inno (yardımcı exe dahil), `mergen.exe --selfcheck`, taşınabilir zip; tamga
    kataloğuna ekleme (tamga reposunda, kullanıcı isteyince). Spec'te QtMultimedia dışlanmamalı (ses / kamera denemesi).
 9. ✅ (2026-11-24) **Cihazlar 3B masa:** motor, tür modelleri, yan sehpalar, kablolar / kablosuz yaylar, bediz okuyucu, elle ekleme, 3B / Şema anahtarı.
+10. ✅ (2026-12-01, 1.0) **Teşhis (IT aracı):** check-up, güvenlik / madenci taraması, kaynak tüketenler, yükseltme danışmanı, winget hızlı kurulum, 11 yeni CLI komutu + 14 MCP aracı. Defender taraması, winget kurulumu ve CLI temizliği gerçek sistemde yalnızca önizlemeyle (--yes'siz) denendi.
 
 ## 6. Dikkat
 - Uygulama **her Windows'ta** çalışmalı: hiçbir alan belirli bir donanımı varsaymaz; sorgu başarısızsa "—" ve
@@ -597,3 +598,41 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   exe'ler, `.claude\projects` bellek klasörleri) onayda listelenir, risk varsa "TAŞI" yazdırılır. Kaldırma yalnızca
   `removal_check()` boşsa, WinUtil RemoveOnedrive betiği engine.plan + execute ile (Ayarlar listesinde hâlâ engelli).
   Test: `Ctx(base="Software\mergen-test\Explorer", profile=<geçici>, roots=[...])`.
+- **Teşhis sekmesi** (`pages/doctor.py`, anahtar `doctor`, Sistem'in altında; alt sekmeler checkup / security / hogs /
+  upgrade / install). Saf toplayıcılar: `collect/doctor.py` (check-up: `check_*` işlevleri bulgu listesi döndürür
+  {id, sev crit/warn/info/ok, area, title, detail, page, tab, cli}; puan 100 − 25·kritik − 8·uyarı − 2·bilgi; tam tur
+  ~17 sn, en yavaşı winget + temizlik taraması; sonuç `cache/checkup.json`, açılışta önce önbellek gösterilir),
+  `collect/security.py`, `collect/upgrade.py`, `collect/bundles.py`. Metinler toplayıcıda `_L(tr, en)` ile (CLI / MCP
+  aynı metni kullanır).
+- **Şüpheli süreç sezgileri** (`security.evaluate`, saf): madenci adı (5), komut satırında havuz / algoritma (6), havuz
+  portu (3), Windows adı yanlış klasörde (6; `SYSTEM_EXES` izinli klasörler — `WmiPrvSE` `System32\wbem`'de), benzer ad
+  (4, imzalıysa sayılmaz), Temp / İndirilenler / Public / AppData kökü (2–3), dosya diskte yok (3), imza geçersiz (2),
+  imzasız (1), gizli PowerShell / mshta / regsvr32 (5), penceresiz + imzasız + GPU ≥ %40 (3) / CPU ≥ %25 (2). İmzalı
+  programın yalnızca konum belirtisi 0 sayılır. ≥6 şüpheli, ≥3 dikkat; varsayılan liste ≥2 (imzasız tek başına
+  gösterilmez). Sanal süreçler (Registry, MemCompression) mutlak yol olmadığı için imza denetlenmez. Bu makinede tek
+  bulgu `C:\SolidWorks_Flexnet_Server\sw_d.exe` (imza geçersiz).
+- **Kaynak tüketenler** (`security.hogs(secs)`): iki `ntproc.snapshot()` arası CPU / G/Ç farkı + ayrı bir PDH sorgusuyla
+  "GPU Engine" (iki toplama). Pencere bilgisi `procs.window_pids()`. Görev Yöneticisi'nin örnekleyicisi kullanılmaz
+  (CLI / MCP pencere olmadan çalışmalı).
+- **Defender** (`security.defender()`): `root\Microsoft\Windows\Defender` MSFT_MpComputerStatus (yönetici istemez),
+  SecurityCenter2 AntiVirusProduct (productState bit 12–15 = açık), `root\StandardCimv2` MSFT_NetFirewallProfile, UAC
+  `EnableLUA`. Tarama `MpCmdRun.exe` (Platform klasöründeki en yeni sürüm) `-Scan -ScanType 1/2/3`; arayüzde görünür
+  konsolda, CLI'da hızlı / dosya taraması beklenir (çıkış 2 = tehdit), tam tarama konsolda başlar.
+- **Yükseltme danışmanı** (`upgrade.storage_advice` / `memory_advice` saf, `collect_inputs()` WMI): boş M.2 yuvası →
+  "M.2 2280 NVMe PCIe {nesil}.0 x4, {boyut}" (boyut = kullanılanın 2 katı, en az 1 TB, 1/2/4/8 basamak); nesil tahminse
+  ve yuva PCH'deyse not düşülür; dizüstünde soğutucusuz / tek taraflı uyarısı; boş yuva yoksa klonla-değiştir; HDD
+  varsa ilk öneri SSD; Thunderbolt varsa TB / USB4 NVMe kutusu. Bellek: boş yuva → aynı tür / hız / boyutta modül
+  (tek modülse çift kanal açıklaması), yuvalar doluysa {yuva} × {boyut} kit (BIOS en yüksek kapasitesine kadar),
+  LPDDR = lehimli. `MaxCapacityEx` KB cinsinden (bu makinede 32 GB; i5-11400H 64 GB destekler — metin bunu söyler).
+- **Hızlı kurulum** (`collect/bundles.py`): 8 paket; her kimlik WinUtil `applications.json`'da da var (smoke denetler —
+  yeni kimlik eklerken önce orada ara). Kurulum görünür konsolda `cmd /c winget install … & pause` (Programlar ›
+  Güncellemeler gibi); kurulu olanlar `winget export` ile işaretlenir. Grup kutusu (AutoTristate) için kurulu satırlar
+  da kutulu ama devre dışı — kutusuz çocuk olunca grup kutusu kayboluyordu; `_ids()` kurulu satırı atlar.
+  `winutil.actions.winget_path()` artık `updates.winget_exe()` (önce PATH) — LOCALAPPDATA değişince winget bulunuyordu.
+- **CLI / MCP IT komutları** (`mergen/cli_doctor.py`, cli.py sonunda HANDLERS / COMMANDS'a eklenir): checkup, security,
+  suspicious, hogs, defender-scan, upgrade-advice, bundles, install, updates [apply], cleanup [run], health. MCP: checkup,
+  security_status, suspicious_processes, resource_hogs, upgrade_advice, list_bundles, install_programs, program_updates,
+  apply_updates, defender_scan, cleanup_scan, cleanup_run, health_summary (toplam 38 araç). `cleanup run` yalnızca
+  yönetici istemeyen ve kullanımda olmayan kategoriler (+ Geri Dönüşüm Kutusu). **`-m mergen.cli` tuzağı:** modül
+  `__main__` olarak yüklenir, cli_doctor `mergen.cli`yi ayrıca yükler → iki `_Fail` sınıfı, onay kodu 3 yerine 1
+  dönüyordu; `__main__` bloğu paketteki `mergen.cli.main()`'i çağırır.
