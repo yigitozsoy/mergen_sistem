@@ -174,6 +174,38 @@ TOOLS = {
                     "Locked / recent temp files are skipped. Without confirm=true only previews.",
                     _schema({"categories": {"type": "array", "items": _S}, "confirm": _B}),
                     lambda a: ["cleanup", "run"] + _words(a, "categories") + _flag(a, "confirm", "yes"), True),
+    "network_status": ("Find out why the internet is down or slow: tests each link (PC, Wi-Fi/cable, IP, router, modem, "
+                       "provider, internet, DNS, web) and returns the broken one, the reason and what to do. Takes ~8 s.",
+                       _schema(), lambda a: ["net", "status"], False),
+    "network_info": ("Network details by kind: info (adapters, like ipconfig /all), wifi (current connection: standard, "
+                     "channel, width, security), nearby (visible Wi-Fi networks), routers (modem / router model, Wi-Fi "
+                     "generation, WAN state; no password needed), devices (known LAN devices), history (Wi-Fi drops with "
+                     "reasons). IP, MAC and Wi-Fi names are left out unless personal=true.",
+                     _schema({"kind": {"type": "string", "enum": ["info", "wifi", "nearby", "routers", "devices", "history"]},
+                              "personal": _B}, ["kind"]),
+                     lambda a: ["net", a["kind"]] + _flag(a, "personal"), False),
+    "speed_test": ("Internet speed test with speed.cloudflare.com (~20 s, may use a few hundred MB). Without confirm=true "
+                   "only describes it.", _schema({"confirm": _B}), lambda a: ["net", "speed"] + _flag(a, "confirm", "yes"), True),
+    "troubleshoot": ("Checks why something does not work (printer, sound, microphone, camera, Bluetooth, USB devices, Windows Update, "
+                     "sleep, slow start-up) and returns the reason and what to do. Changes nothing.",
+                     _schema({"topic": {"type": "string", "enum": ["printer", "sound", "mic", "camera", "bluetooth", "usb", "update",
+                                                                    "sleep", "boot"]}}),
+                     lambda a: ["fix"] + _words(a, "topic"), False),
+    "backup_status": ("File backup, system restore and disk encryption state with advice.", _schema(), lambda a: ["backup"], False),
+    "access_audit": ("Accounts, remote access (RDP, AnyDesk-like tools, shares), forced settings, and which apps last used the "
+                     "camera, microphone and location.", _schema(), lambda a: ["access"], False),
+    "connections": ("Network connections and listening ports by program, with signature (like netstat).",
+                    _schema({"internet_only": _B, "listening_only": _B, "filter": _S}),
+                    lambda a: ["connections"] + _flag(a, "internet_only", "internet") + _flag(a, "listening_only", "listening")
+                    + _words(a, "filter"), False),
+    "recent_changes": ("What changed recently: programs, drivers, services, start-up items, updates.", _schema({"days": _I}),
+                       lambda a: ["changes"] + _val(a, "days"), False),
+    "who_locks": ("Which programs hold a file or folder open.", _schema({"path": _S}, ["path"]), lambda a: ["who-locks"] + _words(a, "path"), False),
+    "explain_error": ("Explains a Windows error code, NTSTATUS or blue screen name.", _schema({"code": _S}, ["code"]),
+                      lambda a: ["errcode"] + _words(a, "code"), False),
+    "hardware_test": ("Disk speed test (512 MB temp file) or 30 s CPU load test. Without confirm=true only describes it.",
+                      _schema({"kind": {"type": "string", "enum": ["disk", "cpu"]}, "confirm": _B}, ["kind"]),
+                      lambda a: ["hw-test", a["kind"]] + _flag(a, "confirm", "yes"), True),
     "health_summary": ("Crash / stability summary from the event log: blue screens, unexpected shutdowns, WHEA hardware "
                        "errors, GPU driver resets, disk errors, app crashes; battery / disk health alerts.",
                        _schema({"days": _I}), lambda a: ["health"] + _val(a, "days"), False),

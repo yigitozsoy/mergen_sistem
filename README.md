@@ -22,10 +22,12 @@ $ProgressPreference = 'SilentlyContinue'; $a = (irm https://api.github.com/repos
   yardımcı (`mergen-helper`); yönetici izni yalnızca bu yardımcı için, isteğe bağlı.
 - **Performans.** Görev Yöneticisi gibi canlı grafikler: CPU (çekirdek başına), bellek, diskler, ağ, her GPU motoru.
 - **Görevler.** Süreç listesi (ağaç, gruplar, exe yolu, komut satırı, GPU), sonlandır / öncelik / benzeşim.
+- **İnternet.** Neden kopuk olduğunu bulur; IP, modem / router, Wi-Fi sürümü, çevredeki ağlar, ağdaki cihazlar, kopma geçmişi.
+- **Çözüm.** Ne çalışmıyor, ne değişti, yedek, hesaplar, bağlantılar, kilitli dosya, hata kodu, donanım denemesi.
 - **Cihaz.** Windows güç planı, güç modu, parlaklık. Clevo tabanlı dizüstülerde (Monster, Tulpar, Excalibur…)
   fan devri ve sıcaklıkları, Control Center'ın güç modu.
 
-Hiçbir veri ağa gönderilmez. Sistemi değiştiren her işlem önce onay ister.
+Bilgileriniz hiçbir yere gönderilmez; internet testleri yalnızca bağlantıyı yoklar. Sistemi değiştiren her işlem önce onay ister.
 
 ## Kaynaktan çalıştırma
 

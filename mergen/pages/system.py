@@ -74,7 +74,9 @@ class ValueLabel(QLabel):
 
 SECTION_ICONS = {"general": "computer", "cpu": "memory", "board": "board", "memory": "ram", "gpu": "gpu",
                  "display": "monitor_icon", "storage": "storage", "network": "network", "audio": "volume_up",
-                 "usb": "usb", "bluetooth": "bluetooth", "battery": "battery"}
+                 "usb": "usb", "bluetooth": "bluetooth", "battery": "battery", "net_conn": "network",
+                 "net_wifi": "wifi", "net_path": "globe", "net_other": "ethernet", "net_router0": "hub", "net_router1": "storage",
+                 "net_router2": "storage", "net_router3": "storage"}
 
 
 class Card(QFrame):

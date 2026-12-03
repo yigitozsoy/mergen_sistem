@@ -68,7 +68,7 @@ COMMANDS = {
     "version": ("version", "sürüm", "version"),
     "help": ("help", "bu liste", "this list"),
 }
-PAGES = ("system", "doctor", "programs", "devices", "sensors", "performance", "processes", "device", "tweaks")
+PAGES = ("system", "doctor", "fix", "network", "programs", "devices", "sensors", "performance", "processes", "device", "tweaks")
 
 
 # ------------------------------------------------------------------------------------------------ yardımcılar
@@ -633,9 +633,17 @@ HANDLERS = {"summary": _summary, "system": _system, "sensors": _sensors, "perf":
 
 from . import cli_doctor as _doc  # noqa: E402  (IT aracı komutları: checkup, suspicious, install …)
 
+from . import cli_fix as _fix  # noqa: E402  (sorun çözme: fix, backup, access, errcode …)
+
+from . import cli_net as _net  # noqa: E402  (ağ: net status, routers, history …)
+
 HANDLERS.update(_doc.HANDLERS)
+HANDLERS.update(_net.HANDLERS)
+HANDLERS.update(_fix.HANDLERS)
 _tail = {k: COMMANDS.pop(k) for k in ("open", "version", "help")}
 COMMANDS.update(_doc.COMMANDS)
+COMMANDS.update(_net.COMMANDS)
+COMMANDS.update(_fix.COMMANDS)
 COMMANDS.update(_tail)
 
 

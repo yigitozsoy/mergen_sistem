@@ -4,7 +4,7 @@ from ctypes import wintypes
 
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QCursor, QIcon
-from PyQt6.QtWidgets import (QButtonGroup, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QStackedWidget,
+from PyQt6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QScrollArea, QStackedWidget,
                              QToolButton, QVBoxLayout, QWidget)
 
 from . import __version__
@@ -90,7 +90,17 @@ class MainWindow(QMainWindow):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(8, 4, 8, 8)
         sl.setSpacing(4)
-        body.addWidget(side)
+        # Küçük ekranda sekmeler kaydırılır; yoksa çubuğun boyu pencereyi ekrandan taşırıyordu
+        nav = QScrollArea()
+        nav.setObjectName("SideScroll")
+        nav.setFrameShape(QFrame.Shape.NoFrame)
+        nav.setWidgetResizable(True)
+        nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav.setFixedWidth(88)
+        nav.setWidget(side)
+        self.nav_scroll = nav
+        body.addWidget(nav)
         self.stack = QStackedWidget()
         body.addWidget(self.stack, 1)
 
@@ -144,6 +154,7 @@ class MainWindow(QMainWindow):
         p = self.page(key)
         self.current = key
         self.nav[key].setChecked(True)
+        self.nav_scroll.ensureWidgetVisible(self.nav[key], 0, 8)
         self.stack.setCurrentWidget(p)
         tb = self.titlebar
         tb.set_search_hint(p.label())

@@ -166,10 +166,14 @@ def main(argv=None):
         import threading
         from .pages.health import record_daily
         threading.Thread(target=record_daily, name="mergen-health", daemon=True).start()
+        from .collect.changes import daily
+        threading.Thread(target=daily, name="mergen-changes", daemon=True).start()
     QTimer.singleShot(90_000, health_daily)
 
     from . import rules
     rules.start_if_enabled()          # kural motoru yalnızca açıksa (varsayılan kapalı)
+    from . import netwatch
+    netwatch.start_if_enabled()       # kopma kaydı yalnızca açıksa (varsayılan kapalı)
 
     from .vendors import fanguard
     fanguard.restore_stale()          # önceki oturum çöktüyse fan otomatik dışında kalmış olabilir

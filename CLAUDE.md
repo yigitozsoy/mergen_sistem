@@ -1,3 +1,7 @@
+> **Ortak hafıza:** Çalışma tarzı, tasarım zevki ve iş akışı kuralları `C:\Users\yigit\Documents\bilig\AGENTS.md` dosyasında (tek kaynak, tüm hesaplar ve Gemini için).
+> İşe başlarken onu ve `C:\Users\yigit\Documents\bilig\20 Projeler\mergen\DEVIR.md` dosyasını oku; kullanıcı "devret" deyince DEVIR.md'nin en üstüne kayıt ekle.
+> Uygulamalar `C:\Users\yigit\OneDrive\Desktop\apps\<ad>` altında.
+
 # mergen — Claude için proje notları ve yapım planı
 
 Bu dosya hem proje belleği hem de **ilk yapım planı**. Repo şu an boş; yeni oturum bu planı izleyerek kurar.
@@ -325,6 +329,8 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
    kataloğuna ekleme (tamga reposunda, kullanıcı isteyince). Spec'te QtMultimedia dışlanmamalı (ses / kamera denemesi).
 9. ✅ (2026-11-24) **Cihazlar 3B masa:** motor, tür modelleri, yan sehpalar, kablolar / kablosuz yaylar, bediz okuyucu, elle ekleme, 3B / Şema anahtarı.
 10. ✅ (2026-12-01, 1.0) **Teşhis (IT aracı):** check-up, güvenlik / madenci taraması, kaynak tüketenler, yükseltme danışmanı, winget hızlı kurulum, 11 yeni CLI komutu + 14 MCP aracı. Defender taraması, winget kurulumu ve CLI temizliği gerçek sistemde yalnızca önizlemeyle (--yes'siz) denendi.
+11. ✅ (2026-12-03) **İnternet:** durum zinciri + neden kopuk, bağlantı bilgileri, modem / router, çevredeki Wi-Fi, ağdaki cihazlar, kopma geçmişi; `net` CLI + 3 MCP aracı. Hız ölçümü, dış IP, Düzelt işlemleri ve `netwatch` gerçek kopmada denenmedi; kopuk durumlar sahte veriyle sınandı.
+12. ✅ (2026-12-03) **Çözüm:** ne çalışmıyor, ne değişti, yedek, hesaplar ve erişim, bağlantılar, kilitli dosya, hata kodu, donanım denemesi; 8 CLI komutu + 8 MCP aracı. Yazdırma kuyruğu temizleme ve program kapatma gerçekte denenmedi.
 
 ## 6. Dikkat
 - Uygulama **her Windows'ta** çalışmalı: hiçbir alan belirli bir donanımı varsaymaz; sorgu başarısızsa "—" ve
@@ -636,3 +642,27 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   yönetici istemeyen ve kullanımda olmayan kategoriler (+ Geri Dönüşüm Kutusu). **`-m mergen.cli` tuzağı:** modül
   `__main__` olarak yüklenir, cli_doctor `mergen.cli`yi ayrıca yükler → iki `_Fail` sınıfı, onay kodu 3 yerine 1
   dönüyordu; `__main__` bloğu paketteki `mergen.cli.main()`'i çağırır.
+- **İnternet sekmesi** (`pages/network.py`, anahtar `network`, Teşhis'in altında; alt sekmeler netstatus / netinfo /
+  netrouter / netnear / netdev / nethist). Toplayıcılar: `collect/netprobe.py` (ping, ARP, DNS, SSDP, UPnP — yalnızca
+  Get*), `wlan.py` (yayın duyurusu çözme), `netinfo.py` (kartlar, router'lar, geçmiş), `netdiag.py` (`verdict()` saf),
+  `netview.py` (satır metinleri). Modem / router parolası istenmez; DSL hat sinyali bu yüzden okunmaz.
+- **Ağ testinde yanlış alarm:** testler eşzamanlı çalışınca tek paket kaybı "DNS bozuk" / "%5 kayıp" diye görünüyordu →
+  ping ve DNS ayrı, sakin aşamada; DNS 3 deneme, ping ısınma paketi, kayıp eşiği %10. NlaSvc Windows 11'de boşta durur,
+  arıza sayılmaz.
+- Deco'nun Wi-Fi sürümü kendi yayınından ya da `netinfo.MODELS` tablosundan gelir (kaynağı satırda yazar). MiniUPnPd'nin
+  bildirdiği hat hızı (8388608 / 4194304, "Cable") varsayılan değerdir, gösterilmez.
+- Kopma geçmişi olay günlüğünden (WLAN-AutoConfig); kullanıcının kendi ağ değiştirmesi `chosen()` ile sayılmaz.
+  `net_watch` (kopma kaydı) varsayılan kapalı. IP / MAC / ağ adı `net_show_personal` açılmadan gizli.
+- Dışarı istek atan işler (hız ölçümü, dış IP, ağ taraması) onaylı. Sol sekme çubuğu 13 sekmeyle taştığı için kaydırılır
+  (`nav_scroll`).
+- **Çözüm sekmesi** (`pages/fix.py`, anahtar `fix`, Teşhis'in altında). Toplayıcılar `collect/troubleshoot.py`, `protect.py`
+  (gather_X okur, check_X saf), `changes.py`, `conns.py`, `locks.py`, `errcodes.py`, `hwtest.py`. Bulgudaki `action`
+  adının `pages/fix.py` URI / GO / TOOL tablosunda karşılığı olmalı (smoke denetler). Kritik / uyarı bulguları check-up'a da girer.
+- Yönetici istemeyen yollar: BitLocker durumu `Shell.Application` `System.Volume.BitLockerProtection` (1 açık, 2 kapalı);
+  yönetici grubu SID `S-1-5-32-544` ile (ad dile göre değişir); geri yükleme açık mı `RPSessionInterval`. Açılış süresi
+  günlüğü (Diagnostics-Performance), geri yükleme noktası listesi, `powercfg /requests` yönetici ister → kullanılmaz.
+- `changes.json` günde bir (açılıştan 90 sn sonra) program / sürücü / servis / başlangıç listesini saklar. Aynı adlı aygıtların
+  sürümleri birleştirilir, çıkarılan aygıt ve okunamayan liste değişiklik sayılmaz; `CDPUserSvc_xxxxx` gibi adlar atlanır.
+  WUA geçmiş tarihleri UTC'dir. Mağaza güncellemeleri (`9…-` ile başlar) güncelleme hatası sayılmaz.
+- Disk denemesi önbelleksiz + DELETE_ON_CLOSE; işlemci denemesi `hashlib` iş parçacıkları (GIL'i bırakır), 5 sn 97 °C ya da 1 sn 100 °C üstünde durur.
+- Klasör kilidi araması büyük klasörde ~10 sn sürer (arka planda, en çok 4000 dosya).

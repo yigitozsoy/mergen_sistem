@@ -474,14 +474,16 @@ from mergen.theme import theme  # noqa: E402
 from mergen.window import MainWindow  # noqa: E402
 theme.apply()
 tamga_sync.install(prefs, theme)
+prefs.set("network_tab", "nethist")      # İnternet: açılışta sınama yapmayan (ağa çıkmayan) alt sekme
+prefs.set("fix_tab", "fxcode")           # Çözüm: açılışta denetim başlatmayan alt sekme
 prefs.set("doctor_tab", "upgrade")       # Teşhis açılınca yalnızca hızlı, salt okunur alt sekme
 w = MainWindow()
 w.show()
 app.processEvents()
 check("son sekme hatırlanır", w.current == "programs")
 keys = [c.key for c in w.page_classes]
-check("sekmeler", keys[:8] == ["system", "doctor", "programs", "devices", "desk", "sensors", "performance",
-                                "processes"] and "tweaks" in keys)
+check("sekmeler", keys[:10] == ["system", "doctor", "fix", "network", "programs", "devices", "desk", "sensors", "performance",
+                                 "processes"] and "tweaks" in keys)
 check("Cihaz sekmesi (Windows güç ayarları her bilgisayarda)", "device" in keys)
 for k in keys:
     w.show_page(k)
@@ -661,6 +663,7 @@ with open(_dmp, "wb") as f:
 check("döküm başlığından hata kodu", HL.dump_bugcheck(_dmp) == (0x9F, [3, 4, 5, 6]))
 _hp = os.path.join(TMP, "health-history.json")
 import datetime as _dt  # noqa: E402
+import re  # noqa: E402
 _d0 = _dt.date.today() - _dt.timedelta(days=40)
 for i, hv in enumerate((90.0, 89.0, 82.0)):
     HL.record(snap={"battery:BAT": {"name": "BAT", "health": hv}, "disk:X": {"name": "X", "health": "healthy"}},
@@ -1397,6 +1400,225 @@ for _ in range(300):
 check("teşhis: yükseltme alt sekmesi dolar", _ut.loaded and any(r["kind"] == "rec" for r in _ut.table.rows()))
 _it = _dp.tab("install")
 check("teşhis: hızlı kurulumda hiçbir şey seçili gelmez", _it._ids() == [])
+w.show_page("system")
+
+print("internet (saf mantık; ağa istek gönderilmez, ayar değişmez)")
+from mergen import netwatch as NW  # noqa: E402
+from mergen.collect import netdiag as ND  # noqa: E402
+from mergen.collect import netinfo as NI  # noqa: E402
+from mergen.collect import netprobe as NP  # noqa: E402
+from mergen.collect import netview as NV  # noqa: E402
+from mergen.collect import wlan as WL  # noqa: E402
+
+
+def _nad(**kw):
+    a = {"name": "Wi-Fi", "desc": "Wi-Fi 6", "wifi": True, "virtual": False, "vpn": False, "connected": True, "disabled": False,
+         "error": 0, "primary": True, "ipv4": ["192.168.5.20"], "gateway": "192.168.5.1", "dns": ["192.168.5.1"], "dhcp": True,
+         "speed": 866e6}
+    return dict(a, **kw)
+
+
+def _nd(a=None, up=True, **kw):
+    """Sağlıklı bir ölçüm; kw ile bozulur."""
+    a = _nad() if a is None else a
+    good = {"sent": 20, "got": 20, "loss": 0, "min": 2, "avg": 4.0, "max": 9, "jitter": 1.0}
+    dead = dict(good, got=0, loss=100, avg=None, max=None, min=None, jitter=None)
+    d = dict(ND.blank(), adapters=[a], primary=a, wifi={"rssi_dbm": -50, "band": "5 GHz"}, ap={}, gateway="192.168.5.1",
+             gw_mac="aa:bb:cc:00:00:01", gw_ping=good, net_ping={"1.1.1.1": dict(good, avg=20.0) if up else dead},
+             net_tcp={"1.1.1.1": 20.0 if up else None}, isp="8.0.0.1" if up else None,
+             dns=[{"server": "192.168.5.1", "ok": True, "ms": 9, "error": None}], dns_public={"ok": True},
+             web={"status": 200, "ok": True, "location": ""} if up else None, https=200 if up else None)
+    d["_good"], d["_dead"] = good, dead
+    return dict(d, **kw)
+
+
+_v = ND.verdict(_nd())
+check("sağlıklı bağlantı", _v["state"] == "ok" and all(c["state"] == "ok" for c in _v["chain"]) and not _v["findings"])
+
+
+def _brk(name, d, link, fid):
+    v = ND.verdict(d)
+    st = {c["key"]: c["state"] for c in v["chain"]}
+    after = ND.LINKS[ND.LINKS.index(link) + 1:]
+    check("kopuk: " + name, v["state"] == "down" and v["broken"] == link and st[link] == "bad" and
+          all(st[k] == "skip" for k in after) and any(f["id"] == fid and f["fix"] for f in v["findings"]))
+
+
+_dead = _nd()["_dead"]
+_off = _nad(connected=False, primary=False, ipv4=[], gateway=None, dns=[])
+_brk("ağ kartı yok", dict(_nd(), adapters=[], primary=None), "pc", "no_adapter")
+_brk("ağ kartı kapatılmış", dict(_nd(), adapters=[dict(_off, disabled=True)], primary=None), "pc", "disabled")
+_brk("Wi-Fi kapalı", dict(_nd(), adapters=[_off], primary=None, radio_off=True), "link", "radio")
+_brk("hiçbir ağa bağlı değil", dict(_nd(), adapters=[_off], primary=None), "link", "no_link")
+_brk("router IP vermedi", dict(_nd(up=False), adapters=[dict(_off, connected=True, ipv4=["169.254.3.3"])], primary=None), "ip", "no_ip")
+_brk("elle IP yanlış", dict(_nd(up=False), adapters=[dict(_off, connected=True, dhcp=False)], primary=None), "ip", "static")
+_brk("router cevap vermiyor", _nd(up=False, gw_mac=None, gw_ping=_dead), "router", "router_dead")
+_brk("modeme ulaşılamıyor", _nd(up=False, modem="192.168.1.1", modem_ping=_dead), "modem", "modem_dead")
+_brk("hat kopuk (modem sağlam)", _nd(up=False, modem="192.168.1.1", modem_ping=_nd()["_good"]), "isp", "line_down")
+_brk("hat kopuk (tek kutu)", _nd(up=False), "isp", "line_down")
+_brk("sorun operatörde", _nd(up=False, isp="100.69.0.1"), "internet", "isp_core")
+_brk("DNS çalışmıyor", _nd(dns=[{"server": "192.168.5.1", "ok": False, "ms": None, "error": "timeout"}]), "dns", "dns_dead")
+_brk("DNS ayarı yok", _nd(dns=[]), "dns", "dns_none")
+_brk("giriş sayfası", _nd(web={"status": 302, "ok": False, "location": "http://portal/"}, https=None), "web", "portal")
+_brk("web engelli", _nd(web=None, https=None), "web", "web_blocked")
+check("ping'i kapatan ağda TCP yeter", ND.verdict(_nd(net_ping={"1.1.1.1": _dead}, gw_ping=_dead))["state"] == "ok")
+_loss = dict(_nd()["_good"], loss=20, got=16)
+check("ev içi kayıp ile hat kaybı ayrılır",
+      "lan_loss" in {f["id"] for f in ND.verdict(_nd(gw_ping=_loss, net_ping={"1.1.1.1": _loss}))["findings"]} and
+      {f["id"] for f in ND.verdict(_nd(net_ping={"1.1.1.1": _loss}))["findings"]} == {"wan_loss"})
+check("zayıf sinyal = sorunlu", ND.verdict(_nd(wifi={"rssi_dbm": -82, "band": "5 GHz"}))["state"] == "slow")
+check("CGNAT ve çift NAT bilgi olarak", {f["id"]: f["sev"] for f in ND.verdict(_nd(
+    modem="192.168.1.1", modem_ping=_nd()["_good"], hops=[{"hop": 3, "ip": "100.64.1.1", "ms": 5}]))["findings"]} ==
+    {"cgnat": "info", "double_nat": "info"})
+check("bozuk vekil sunucu", "proxy" in {f["id"] for f in ND.verdict(_nd(proxy="127.0.0.1:1", proxy_ok=False))["findings"]})
+check("yol: ev içi duraklar", NI.local_hops([{"ip": "192.168.68.1"}, {"ip": "192.168.1.1"}, {"ip": "100.69.1.1"},
+                                              {"ip": "10.0.0.1"}]) == ["192.168.68.1", "192.168.1.1"])
+
+_ie = bytes.fromhex("2d1aef0903ffff000000000000000000000100000000000000000000" "bf0cb2798933faff0000faff0020" "c005012a00fcff"
+                    "0706444520240117" "30140100000fac040100000fac040100000fac020000"
+                    "dd0f0050f204" "10210003" "414243" "10230000")
+_w = WL.parse_ies(_ie, 5220)
+check("Wi-Fi 5 duyurusu çözülür", (_w["gen"], _w["width"], _w["streams"], _w["max_rate"], _w["security"], _w["country"],
+                                   _w["maker"]) == (5, 80, 2, 866, "WPA2", "DE", "ABC"))
+_he = bytes([255, 22, 35]) + bytes(17) + (0xFFFA).to_bytes(2, "little") + bytes(2)
+check("Wi-Fi 6 duyurusu çözülür", WL.parse_ies(_he)["gen"] == 6 and WL.parse_ies(_he)["streams"] == 2)
+for _cut in range(0, len(_ie)):
+    WL.parse_ies(_ie[:_cut])
+for _t in range(256):
+    WL.parse_ies(bytes([_t, 3, 35, 1, 2]) + bytes([_t, 0]))
+check("bozuk duyuru çökertmez", True)
+check("kanal hesabı", [WL.channel(m) for m in (2412, 2484, 5220, 5955)] == [1, 14, 44, 1])
+check("160 MHz komşu 44. kanala biner", len(WL.overlap(
+    [{"bssid": "x", "ssid": "k", "band": "5 GHz", "channel": 64, "width": 160, "rssi": -70, "mhz": 5320}],
+    {"bssid": "y", "ssid": "m", "band": "5 GHz", "channel": 44, "width": 80, "rssi": -50, "mhz": 5220})) == 1)
+check("bozuk DNS cevabı çökertmez", all(NP.parse_dns(b"\xc0" * n)[1] == [] for n in range(40)))
+check("ağdan gelen metin sadeleşir", NP.clean("<b>a\x00\n</b>") == "b a /b")
+check("UPnP'de yalnızca okuma", all(a.startswith("Get") for a in NP.READ_ACTIONS))
+try:
+    NP.upnp_read("http://127.0.0.1:1/", "x", "AddPortMapping")
+    check("UPnP yazma reddedilir", False)
+except ValueError:
+    check("UPnP yazma reddedilir", True)
+_lp = NI.parse_login_page('<title>Giriş</title><script>var modelName="VX231"; var modelDesc="AX1800 VDSL Modem";</script> tp-link')
+check("giriş sayfasından model", _lp["model"] == "VX231" and _lp["maker"] == "TP-Link" and NI.line_type(_lp["desc"]) == "dsl"
+      and NI.class_gen(_lp["desc"]) == (6, "AX1800"))
+check("aynı kutunun MAC'leri", NI._near_mac("46:11:22:33:44:2b", "40:11:22:33:44:28") is False and
+      NI._near_mac("42:11:22:33:44:2b", "40:11:22:33:44:28") and not NI._near_mac("40:11:22:33:45:2b", "40:11:22:33:44:28"))
+_hx = NI.explain([{"id": 1, "time": "2026-12-03T10:05:00", "kind": "wifi_on", "net": "a", "reason": "", "code": 0, "cause": ""},
+                  {"id": 2, "time": "2026-12-03T10:00:10", "kind": "wake", "net": "", "reason": "", "code": 0, "cause": ""},
+                  {"id": 3, "time": "2026-12-03T10:00:00", "kind": "wifi_off", "net": "a", "reason": "", "code": 0, "cause": ""}])
+check("kopma: uyku ve süre", len(_hx) == 2 and _hx[1]["cause"] == "sleep" and _hx[1]["gap"] == 300)
+check("kopma nedeni", NI.classify_drop("The network is disconnected by the user.", 2) == "user" and
+      NI.classify_drop("The network is disconnected by the driver.", 0) == "driver")
+_tr = NW.Tracker()
+check("tek kaçırma kesinti değil", _tr.feed(False, "isp", "1") is None and _tr.feed(True, None, "2") is None)
+_tr.feed(False, "modem", "3")
+_tr.feed(False, "modem", "4")
+check("iki kaçırma = kesinti", _tr.feed(True, None, "5") == {"start": "3", "end": "5", "where": "modem"})
+check("kopma kaydı varsayılan kapalı", not NW.enabled() and NW._watch is None)
+check("hız yorumu", len(ND.speed_notes({"idle_ms": 20, "down_ms": 200, "up_ms": 30, "down": 95}, [{"lan_mbps": 100}],
+                                        {"rx_mbps": 866})) == 2)
+check("satır metni", NV.duration(1544735) in ("17 gün 21 sa", "17 d 21 h") and NV.mbps(866e6) == "866 Mb/s")
+for _c in (["net", "speed"], ["net", "public-ip"], ["net", "devices", "--scan"]):
+    code_, out_ = cli_run(_c)
+    check("cli " + " ".join(_c) + " --yes olmadan istek yollamaz", code_ == NEEDS_YES)
+code_, out_ = cli_run(["net", "yok"])
+check("cli net bilinmeyen alt komut", code_ == 2)
+code_, out_ = cli_run(["net", "info", "--json"])
+check("cli net info kişisel bilgi çıkarılır", code_ == 0 and all("mac" not in a and "ipv4" not in a for a in json.loads(out_)))
+check("mcp ağ araçları", {"network_status", "network_info", "speed_test"} <= {x["name"] for x in mcp.tool_list()})
+prefs.set("network_tab", "nethist")
+w.show_page("network")
+_np = w.pages["network"]
+_st = _np.tab("netstatus")
+_st.show_result(dict(ND.verdict(_nd(up=False)), data=_nd(up=False)))
+check("durum: kopuk hat üstte yazar", _st.title.text() == ND.verdict(_nd(up=False))["title"] and _st.fix.text())
+check("durum: zincir boş çizilmez", not _st.chain.grab().isNull() and len(_st.chain.links) == 9)
+w.show_page("system")
+
+print("çözüm (saf mantık; ayar değişmez, yük denemesi yapılmaz)")
+from mergen.collect import changes as CH, conns as CN, errcodes as EC, hwtest as HW, locks as LK  # noqa: E402
+from mergen.collect import protect as PR, troubleshoot as TS  # noqa: E402
+_ids = lambda fs: {f["id"] for f in fs}                                             # noqa: E731
+_sp = {"Spooler": {"state": "running", "start": "auto"}}
+_hp = {"Name": "HP", "Default": True, "WorkOffline": False, "PrinterStatus": 3, "PrinterState": 0, "DetectedErrorState": 0, "PortName": "USB001"}
+check("yazıcı hazır", _ids(TS.check_printer({"svc": _sp, "printers": [_hp], "jobs": []})) == {"ok"})
+check("yazıcı çevrimdışı + takılı belge", _ids(TS.check_printer({"svc": _sp, "printers": [dict(_hp, WorkOffline=True)], "jobs": [
+    {"Document": "a", "StatusMask": 2}]})) == {"offline", "jobs"})
+check("yazdırma servisi durmuş", "svc_Spooler" in _ids(TS.check_printer({"svc": {"Spooler": {"state": "stopped", "start": "auto"}},
+                                                                       "printers": [_hp], "jobs": []})))
+check("yalnızca sanal yazıcı = yazıcı yok", "none" in _ids(TS.check_printer({"svc": _sp, "printers": [dict(_hp, Name="Microsoft Print to PDF")], "jobs": []})))
+_ep = {"flow": "render", "name": "H", "default": True, "mute": False, "volume": 0.5, "form_factor": "speakers"}
+_cs = {"user": "Allow", "machine": "Allow", "desktop": "Allow", "apps": []}
+_au = {"svc": {}, "pnp": [], "eps": [_ep], "mic": _cs}
+check("ses: sessiz", _ids(TS.check_sound(dict(_au, eps=[dict(_ep, mute=True)]))) == {"mute"})
+check("ses: çıkış yok", _ids(TS.check_sound(dict(_au, eps=[]))) == {"none"})
+check("mikrofon izni kapalı", "denied" in _ids(TS.check_mic(dict(_au, eps=[dict(_ep, flow="capture")], mic=dict(_cs, user="Deny")))))
+check("kamera yok + izin yalnız masaüstüne kapalı", _ids(TS.check_camera({"pnp": [], "svc": {}, "cam": dict(_cs, desktop="Deny")})) == {"none", "denied_desktop"})
+check("bluetooth kapalı", _ids(TS.check_bluetooth({"pnp": [{"Name": "Intel", "DeviceID": "USB/1", "ConfigManagerErrorCode": 0}], "svc": {}, "on": False})) == {"off"})
+check("aygıt kod 43", _ids(TS.check_usb({"pnp": [{"Name": "x", "ConfigManagerErrorCode": 43}], "events": []})) == {"dev_43"})
+_wu = {"svc": {}, "history": [{"time": "2026-12-01T10:00:00", "result": 4, "code": 0x80070643, "title": "Toplu Güncelleme", "op": 1}], "reboot": False,
+       "paused": None, "noauto": False, "free": 10 ** 12}
+import datetime as _dt  # noqa: E402
+check("güncelleme kurulamadı", "fail" in _ids(TS.check_update(_wu, _dt.datetime(2026, 12, 3))))
+check("sonradan kurulduysa sorun yok", _ids(TS.check_update(dict(_wu, history=_wu["history"] + [dict(_wu["history"][0], result=2)]), _dt.datetime(2026, 12, 3))) == {"ok"})
+check("gece uyanma", "night" in _ids(TS.check_sleep({"armed": [], "wakes": [("2026-12-01T03:00:00", 1, {}), ("2026-12-02T04:00:00", 1, {})]})))
+_fl = {"onedrive": "C:/O".replace("/", chr(92)), "running": False, "paths": {"Desktop": "C:/O/Desktop".replace("/", chr(92)), "Personal": "C:/B".replace("/", chr(92))},
+       "history": False, "internal": 2, "external": 0}
+check("yedek: OneDrive kapalı + yedeksiz klasör", _ids(PR.check_files(_fl)) == {"od_off", "nobackup"})
+check("yedek: hepsi tamam", _ids(PR.check_files(dict(_fl, running=True, history=True))) == {"od", "fh"})
+check("geri yükleme kapalı", "restore" in _ids(PR.check_recovery({"restore": 0, "dump": 3, "bitlocker": {"C:": 1}})))
+_rm = {"rdp": False, "nla": 1, "assist": False, "svc": {}, "procs": [], "auto": [], "shares": [], "portproxy": [], "smb1": None, "logons": []}
+check("uzak erişim kapalı", _ids(PR.check_remote(_rm)) == {"ok"})
+check("uzak erişim açık", _ids(PR.check_remote(dict(_rm, rdp=True, auto=["AnyDesk"], smb1=2))) == {"rdp", "tools", "smb1"})
+check("gizli yönetici hesabı", "builtin" in _ids(PR.check_accounts({"users": [{"Name": "Administrator", "Disabled": False, "SID": "S-1-5-21-1-500"}],
+                                                                  "admins": ["Administrator"], "autologon": False, "me": "a"})))
+check("hata kodu biçimleri", {EC.explain(x)[0]["text"] for x in ("0x80070005", "5", "-2147024891", "80070005")} == {EC.explain("0x80070005")[0]["text"]})
+check("mavi ekran adı", EC.explain("IRQL_NOT_LESS_OR_EQUAL")[0]["kind"] == "stop" and EC.explain("") == [] and EC.explain("zzz") == [])
+_d = CH.diff({"programs": {"a": "1", "b": "1"}, "drivers": {"x": "1"}, "services": {"s": "auto"}}, {"programs": {"a": "2", "c": "1"}, "drivers": {}, "services": {}})
+check("fark: ekle / kalk / değiş; okunamayan alan sayılmaz", [(x["what"], x["name"]) for x in _d] == [("added", "c"), ("removed", "b"), ("changed", "a")])
+_cf = os.path.join(tempfile.mkdtemp(), "c.json")
+CH.record({"programs": {"a": "1"}, "drivers": {}, "services": {}, "startup": {}}, _cf, "2026-12-01T10:00:00")
+check("ilk kayıtta fark yok, ikincide var", CH.load(_cf)["log"] == [] and len(CH.record({"programs": {"a": "2"}}, _cf, "2026-12-02T10:00:00")) == 1)
+check("kullanıcı başına servis adı", CH._per_user("CDPUserSvc_3b1a2") and not CH._per_user("Windows_Update"))
+check("adres kapsamı", [CN.scope(x) for x in ("0.0.0.0", "127.0.0.1", "192.168.1.5", "8.8.8.8", "::", "fe80::1%3", "100.69.0.1")] ==
+      ["any", "local", "lan", "net", "any", "lan", "lan"])
+_lf = os.path.join(tempfile.mkdtemp(), "kilit.txt")
+with open(_lf, "w") as _fh:
+    check("dosyayı tutan süreç bulunur", any(r["pid"] == os.getpid() for r in LK.find(_lf)["rows"]))
+check("serbest dosya", LK.find(_lf)["rows"] == [])
+_ds = HW.disk_speed(os.path.dirname(_lf), 8)
+check("disk denemesi ölçer ve dosya bırakmaz", _ds["read"] > 0 and _ds["write"] > 0 and os.listdir(os.path.dirname(_lf)) == ["kilit.txt"])
+check("disk denemesi iptal edilir", HW.disk_speed(os.path.dirname(_lf), 8, cancelled=lambda: True) is None)
+check("yük denemesi ısınca durur", HW.cpu_stress(5, temp=lambda: 101)["stopped"] == "hot")
+for _c in (["hw-test", "disk"], ["hw-test", "cpu"]):
+    check("cli " + " ".join(_c) + " --yes olmadan çalışmaz", cli_run(_c)[0] == NEEDS_YES)
+check("cli fix bilinmeyen konu", cli_run(["fix", "yok"])[0] == 2)
+check("cli errcode", cli_run(["errcode", "0x80070005"])[0] == 0)
+check("mcp çözüm araçları", {"troubleshoot", "backup_status", "access_audit", "connections", "recent_changes", "who_locks", "explain_error",
+                             "hardware_test"} <= {x["name"] for x in mcp.tool_list()})
+_fp = w.pages["fix"]
+from mergen.pages import fix as FX  # noqa: E402
+_used = set(re.findall(r'"((?:set|bl)_[a-z]+|services|devices|clear_queue|cleanup|startup|programs|upgrade|tweak_updates|scan|devmgmt|sysprotect|sysadvanced|fsmgmt|features)"[)\n]',
+                       open(TS.__file__, encoding="utf-8").read() + open(PR.__file__, encoding="utf-8").read()))
+check("her bulgu düğmesinin karşılığı var", _used <= set(FX.URI) | set(FX.GO) | set(FX.TOOL) | {"clear_queue"} and len(_used) > 10)
+_so = _fp.tab("fxsolve")
+_so._done([TS.topic("printer", "Yazıcı", [TS.finding("offline", "warn", "x", "y", "z", "set_printers")]), TS.topic("sound", "Ses", [TS.finding("ok", "ok", "tamam")])])
+check("çözüm: kartlar çizilir", _so.box.count() == 2 and not _so.grab().isNull())
+_so.set_filter("yazıcı")
+check("çözüm: süzgeç", _so.box.count() == 1)
+_so.set_filter("")
+_ct = _fp.tab("fxcode")
+_ct.edit.setText("0x80070005")
+check("hata kodu kartı", _ct.box.count() == 1)
+_kt = FX.KeyboardTest()
+_kt.feed(30, True, now=1.0)
+_kt.feed(30, False, now=1.1)
+_kt.feed(30, True, now=1.12)
+check("klavye denemesi çift basma yakalar", _kt.seen == {30} and _kt.double == {30} and not _kt.grab().isNull())
+_sc = FX.ScreenTest()
+_sc.resize(40, 30)
+check("ekran denemesi düz renk", _sc.grab().toImage().pixelColor(5, 5).name() == "#ffffff")
 w.show_page("system")
 
 print()

@@ -334,6 +334,21 @@ def check_updates():
     return [F("updates_ok", "ok", "maintenance", _L("Programlar güncel", "Programs are up to date"))]
 
 
+def check_problems():
+    """Çözüm sekmesinin kritik / uyarı bulguları (ne çalışmıyor, yedek, erişim)."""
+    from . import protect, troubleshoot
+    out = []
+    for rows, tab, cli in ((troubleshoot.topics(), "fxsolve", "fix"), (protect.backup(), "fxbackup", "backup"),
+                           (protect.access(), "fxaccess", "access")):
+        for x in rows:
+            for f in x["findings"]:
+                if f["sev"] in ("crit", "warn") and f["id"] not in ("reboot", "startup"):     # bunlar check-up'ta zaten var
+                    sev = "warn" if f["sev"] == "crit" and tab == "fxsolve" else f["sev"]
+                    out.append(F(f"{x['key']}_{f['id']}", sev, "security" if tab == "fxaccess" else "maintenance",
+                                 f"{x['title']}: {f['title']}", " ".join(s for s in (f["why"], f["fix"]) if s), "fix", tab, cli))
+    return out
+
+
 def _reboot_pending():
     keys = [r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"]
@@ -427,6 +442,8 @@ def checkup(full=True, progress=None, sample_secs=3.0):
     if full:
         step("olay günlüğü okunuyor…", "reading the event log…")
         run(check_events)
+        step("sorunlar, yedek ve erişim denetleniyor…", "checking problems, backup and access…")
+        run(check_problems)
         step("temizlenebilir dosyalar ölçülüyor…", "measuring cleanable files…")
         run(check_cleanup)
         step("program güncellemeleri denetleniyor (winget)…", "checking program updates (winget)…")

@@ -85,6 +85,7 @@ def info():
                 c = _query(h, guid, 7)                    # wlan_intf_opcode_current_connection
                 if c and state == 1 and len(c) >= 604:
                     slen = int.from_bytes(c[520:524], "little")
+                    d["profile"] = c[8:520].decode("utf-16-le", "replace").split("\0")[0] or None
                     d["ssid"] = c[524:524 + slen].decode("utf-8", "replace") or None
                     bssid = c[560:566]
                     d["bssid"] = ":".join(f"{b:02x}" for b in bssid) if any(bssid) else None
