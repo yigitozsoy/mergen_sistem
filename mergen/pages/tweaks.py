@@ -1150,6 +1150,7 @@ class TweaksPage(Page):
     key = "tweaks"
     icon = "tune"
     TABS = [TweaksTab, PrefsTab, ContextTab, AppsTab, AppxTab, UpdatesTab, FixesTab, DnsTab, OneDriveTab]
+    TAB_PREFIX = "tw_sub_"
 
     def build(self):
         chips = QHBoxLayout()

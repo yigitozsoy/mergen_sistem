@@ -64,7 +64,7 @@ class KbLight(QWidget):
         cur = (prefs.get("clevo_kb") or {}).get("color")
         for b, c in self.swatches:
             ring = color("text") if c.lower() != color("text").lower() else "#808080"
-            b.setStyleSheet(f"QPushButton {{ background: {c}; border-radius: 11px; border: "
+            b.setStyleSheet(f"QPushButton {{ background: {c}; border-radius: {b.width() // 2}px; border: "
                             f"{'2px solid ' + ring if c == cur else '1px solid rgba(128,128,128,0.5)'}; }}")
 
     def pick(self):

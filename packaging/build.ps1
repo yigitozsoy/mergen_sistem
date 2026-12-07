@@ -57,6 +57,11 @@ Copy-Item LICENSE (Join-Path $App "LICENSE.txt") -Force
 Step "Paket denetimi (mergen.exe --selfcheck)"
 $p = Start-Process (Join-Path $App "mergen.exe") -ArgumentList "--selfcheck" -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "selfcheck başarısız (çıkış kodu $($p.ExitCode)); ayrıntı %LOCALAPPDATA%\mergen\error.log" }
+# terminalde `mergen` = konsol sürümü (PATHEXT'te .COM önce gelir); pencereli mergen.exe kısayollar için
+Copy-Item (Join-Path $App "mergen-cli.exe") (Join-Path $App "mergen.com") -Force
+$v = & (Join-Path $App "mergen.com") version
+if ($LASTEXITCODE -ne 0 -or -not ("$v" -like "mergen *")) { throw "mergen.com version başarısız: $v" }
+Write-Host "komut satırı: $v"
 Write-Host "tamam"
 
 Step "Taşınabilir zip"

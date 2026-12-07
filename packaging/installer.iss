@@ -40,6 +40,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
+ChangesEnvironment=yes
 RestartApplications=no
 
 [Languages]
@@ -51,9 +52,12 @@ turkish.Desc=Sistem bilgisi, donanım izleme ve görev yöneticisi
 english.Desc=System information, hardware monitor and task manager
 turkish.LaunchApp=mergen'i aç
 english.LaunchApp=Open mergen
+turkish.AddToPath=Komut satırına ekle (terminalde "mergen" komutu)
+english.AddToPath=Add to the command line ("mergen" command in terminals)
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "addtopath"; Description: "{cm:AddToPath}"
 
 [Files]
 Source: "..\build\dist\mergen\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -68,6 +72,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "{cm:Des
 
 [Registry]
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#AppExe}"; ValueType: string; ValueData: "{app}\{#AppExe}"; Flags: uninsdeletekey
+; kullanıcı PATH'ine kurulum klasörü (mergen.com = konsol sürümü); kaldırmada CurUninstallStepChanged çıkarır
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath(ExpandConstant('{app}'))
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
@@ -96,6 +102,9 @@ begin
   end;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe} /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM mergen-helper.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  // MCP sunucusu olarak Claude'un çalıştırdığı konsol sürümü dosyaları kilitlemesin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM mergen-cli.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM mergen.com /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -104,8 +113,37 @@ begin
   Result := '';
 end;
 
+// PATH'te bu klasör yoksa ekle (büyük / küçük harf ve sondaki \ fark etmez)
+function NeedsAddPath(Dir: String): Boolean;
+var
+  Paths: String;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  Result := Pos(';' + Uppercase(RemoveBackslashUnlessRoot(Dir)) + ';', ';' + Uppercase(Paths) + ';') = 0;
+end;
+
+procedure RemovePath(Dir: String);
+var
+  Paths: String;
+  P: Integer;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths) then Exit;
+  Paths := ';' + Paths + ';';
+  P := Pos(';' + Uppercase(Dir) + ';', Uppercase(Paths));
+  if P = 0 then Exit;
+  Delete(Paths, P, Length(Dir) + 1);
+  Paths := Copy(Paths, 2, Length(Paths) - 2);
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
     QuitRunning();
+  if CurUninstallStep = usPostUninstall then
+    RemovePath(RemoveBackslashUnlessRoot(ExpandConstant('{app}')));
 end;

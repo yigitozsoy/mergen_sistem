@@ -209,14 +209,91 @@ TOOLS = {
     "health_summary": ("Crash / stability summary from the event log: blue screens, unexpected shutdowns, WHEA hardware "
                        "errors, GPU driver resets, disk errors, app crashes; battery / disk health alerts.",
                        _schema({"days": _I}), lambda a: ["health"] + _val(a, "days"), False),
+    # ---- IT: envanter / destek paketi
+    "inventory": ("Asset inventory of this PC: maker, model, chassis, BIOS, CPU, memory modules, GPUs, disks, Windows "
+                  "edition / build / install date, license state and channel, Secure Boot, BitLocker, network adapters, "
+                  "support page and installed software. Serial, MAC, IP, user / computer name and product key are left "
+                  "out unless personal=true. out_file (.csv/.html/.json) writes it to a file; append adds a CSV row.",
+                  _schema({"personal": _B, "no_software": _B, "out_file": _S, "append": _B}),
+                  lambda a: ["inventory"] + _flag(a, "personal") + _flag(a, "no_software", "no-software")
+                  + _val(a, "out_file", "out") + _flag(a, "append"), False),
+    "support_bundle": ("Write a support bundle zip (system report, inventory, check-up, 30-day crash summary, problem "
+                       "devices, startup items, security state, mergen logs) to the Downloads folder or out_path. "
+                       "Personal data is removed unless personal=true. Only writes that file; nothing is sent.",
+                       _schema({"out_path": _S, "fresh_checkup": _B, "personal": _B}),
+                       lambda a: ["support-bundle"] + _val(a, "out_path", "out") + _flag(a, "fresh_checkup", "checkup")
+                       + _flag(a, "personal"), False),
 }
+# Yalnızca dosya yazan (sistemi değiştirmeyen) araçlar: salt okunur değil ama yıkıcı da değil
+WRITES_FILE = {"inventory", "support_bundle"}
+
+
+def _P(tr, en):
+    from .i18n import is_tr
+    return tr if is_tr() else en
+
+
+# ad -> (açıklama, [argüman], ileti üretici)  — "check-up yap ve açıkla" gibi hazır istekler
+PROMPTS = {
+    "checkup": ("Run a full check-up of this PC and explain the findings in plain language.", [],
+                lambda a: _P("mergen'in checkup aracıyla bilgisayarımı denetle. Bulguları önem sırasına göre sade bir dille "
+                             "açıkla; her biri için ne yapmam gerektiğini ve hangi mergen komutunun işe yaradığını söyle. "
+                             "Benden onay almadan hiçbir ayarı değiştirme.",
+                             "Check my PC with the mergen checkup tool. Explain the findings in plain language, most "
+                             "important first; for each, say what I should do and which mergen command helps. Do not "
+                             "change any setting without asking me.")),
+    "slow_pc": ("Find out why this PC is slow.", [],
+                lambda a: _P("Bilgisayarım yavaş. mergen ile şunlara bak: resource_hogs (arka planda ne kaynak tüketiyor), "
+                             "performance, startup (açılışta başlayanlar), suspicious_processes ve hızlı checkup. En olası "
+                             "nedenleri sırala ve ne yapabileceğimi söyle; bir şeyi kapatmadan / değiştirmeden önce sor.",
+                             "My PC is slow. Use mergen to check resource_hogs (what uses resources in the background), "
+                             "performance, startup items, suspicious_processes and a quick checkup. Rank the likely "
+                             "causes and tell me what I can do; ask before ending or changing anything.")),
+    "no_internet": ("Find out why the internet is down or slow.", [],
+                    lambda a: _P("İnternetim çalışmıyor ya da yavaş. mergen'in network_status aracıyla zinciri sına, "
+                                 "gerekirse network_info (wifi, routers, history) ile ayrıntıya bak. Sorunun nerede olduğunu "
+                                 "ve adım adım ne yapmam gerektiğini anlat.",
+                                 "My internet is down or slow. Test the chain with mergen's network_status tool and, if "
+                                 "needed, look deeper with network_info (wifi, routers, history). Tell me where the "
+                                 "problem is and what to do step by step.")),
+    "something_broken": ("Troubleshoot a device or feature that does not work.",
+                         [{"name": "topic", "description": "printer, sound, mic, camera, bluetooth, usb, update, sleep, boot",
+                           "required": True}],
+                         lambda a: _P(f"Şu çalışmıyor: {a.get('topic', '?')}. mergen'in troubleshoot aracıyla (topic="
+                                      f"{a.get('topic', '?')}) nedenini bul, gerekirse recent_changes ve devices "
+                                      "(problems_only) ile destekle; çözümü adım adım anlat.",
+                                      f"This does not work: {a.get('topic', '?')}. Use mergen's troubleshoot tool "
+                                      f"(topic={a.get('topic', '?')}) to find out why, backed by recent_changes and devices "
+                                      "(problems_only) if useful, and explain the fix step by step.")),
+    "inventory_report": ("Asset report of this PC for IT records.", [],
+                         lambda a: _P("mergen'in inventory aracıyla bu bilgisayarın envanterini al ve IT kaydı için kısa bir "
+                                      "tablo hazırla (model, işlemci, bellek, disk, Windows ve lisans, BitLocker, güvenli "
+                                      "önyükleme, yazılım sayısı); dikkat gerektiren noktaları (lisans, şifreleme, eski BIOS) "
+                                      "ayrıca belirt.",
+                                      "Take this PC's inventory with mergen's inventory tool and make a short table for IT "
+                                      "records (model, CPU, memory, disk, Windows and license, BitLocker, Secure Boot, "
+                                      "software count); call out anything that needs attention (license, encryption, old BIOS).")),
+}
+
+
+def prompt_list():
+    return [{"name": n, "description": d, "arguments": args} for n, (d, args, _fn) in PROMPTS.items()]
+
+
+def prompt_get(name, args):
+    spec = PROMPTS.get(name)
+    if spec is None:
+        raise KeyError(name)
+    return {"description": spec[0],
+            "messages": [{"role": "user", "content": {"type": "text", "text": spec[2](args or {})}}]}
 
 
 def tool_list():
     out = []
     for name, (desc, schema, _fn, write) in TOOLS.items():
         out.append({"name": name, "description": desc, "inputSchema": schema,
-                    "annotations": {"readOnlyHint": not write, "destructiveHint": write, "openWorldHint": False}})
+                    "annotations": {"readOnlyHint": not write and name not in WRITES_FILE, "destructiveHint": write,
+                                    "openWorldHint": False}})
     return out
 
 
@@ -245,7 +322,7 @@ def handle(msg):
     if method == "initialize":
         req = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
         result = {"protocolVersion": req if req in ("2024-11-05", "2025-03-26", "2025-06-18") else PROTOCOL,
-                  "capabilities": {"tools": {"listChanged": False}},
+                  "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}},
                   "serverInfo": {"name": "mergen", "version": __version__},
                   "instructions": "Windows system information, sensors, processes, devices/drivers and tweaks of the "
                                   "user's own PC. Tools that change the system need confirm=true; ask the user first."}
@@ -253,6 +330,14 @@ def handle(msg):
         result = {}
     elif method == "tools/list":
         result = {"tools": tool_list()}
+    elif method == "prompts/list":
+        result = {"prompts": prompt_list()}
+    elif method == "prompts/get":
+        p = msg.get("params") or {}
+        try:
+            result = prompt_get(p.get("name"), p.get("arguments") or {})
+        except KeyError:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown prompt: {p.get('name')}"}}
     elif method == "tools/call":
         p = msg.get("params") or {}
         text, is_err = call(p.get("name"), p.get("arguments") or {})

@@ -160,9 +160,12 @@ check("sistem örnekleyici", 0 <= s1["cpu"]["util"] <= 100 and s1["cpu"]["cores"
 smp.close()
 ps = procs.ProcessSampler()
 rows = ps.sample()
-time.sleep(0.3)
-rows = ps.sample()
-mine = next((r for r in rows if r["pid"] == os.getpid()), None)
+for _i in range(8):                           # exe yolları tur başına 0,25 sn bütçeyle dolar: kendi sürecimize sıra gelsin
+    time.sleep(0.3)
+    rows = ps.sample()
+    mine = next((r for r in rows if r["pid"] == os.getpid()), None)
+    if mine and mine["exe"]:
+        break
 check("süreç örnekleyici", len(rows) > 20 and mine is not None and mine["self"] and mine["exe"]
       and all(r["group"] in ("apps", "background", "windows") for r in rows) and all(r["pid"] != 0 for r in rows))
 
@@ -482,13 +485,71 @@ w.show()
 app.processEvents()
 check("son sekme hatırlanır", w.current == "programs")
 keys = [c.key for c in w.page_classes]
-check("sekmeler", keys[:10] == ["system", "doctor", "fix", "network", "programs", "devices", "desk", "sensors", "performance",
-                                 "processes"] and "tweaks" in keys)
+check("sekmeler", keys[:11] == ["home", "system", "doctor", "fix", "network", "programs", "devices", "desk", "sensors",
+                                 "performance", "processes"] and "tweaks" in keys)
 check("Cihaz sekmesi (Windows güç ayarları her bilgisayarda)", "device" in keys)
+from mergen import nav as NAV  # noqa: E402
+check("gezinme: her sayfa tek bir grupta", sorted(NAV.GROUP_OF) == sorted(keys) and len(w.group_nav) == 5)
 for k in keys:
     w.show_page(k)
     app.processEvents()
-    check("sekme açılır: " + k, w.stack.currentWidget() is w.pages[k] and w.nav[k].isChecked())
+    check("sekme açılır: " + k, w.stack.currentWidget() is w.pages[k] and w.nav[k].isChecked()
+          and w.group_nav[NAV.GROUP_OF[k]].isChecked())
+# gruplar, alt sekme satırı, Basit / Uzman
+w.show_page("home")
+check("tek sayfalı grupta sekme satırı gizli", w.subnav.isHidden())
+w.show_group("trouble")
+check("grup son açılan sayfasına döner", w.current == "health" and not w.subnav.isHidden()
+      and all(w.nav[k].isVisibleTo(w) for k in ("doctor", "fix", "network", "health")))
+w.set_ui_mode("simple")
+w.show_group("hardware")
+check("Basit görünüm sayfaları gizler", NAV.mode() == "simple" and not w.nav["sensors"].isVisibleTo(w)
+      and not w.nav["devices"].isVisibleTo(w) and w.nav["system"].isVisibleTo(w))
+w.open_page("tweaks", "dns")
+check("Basit görünümde gizli sayfa paletten açılır", w.current == "tweaks" and w.nav["tweaks"].isVisibleTo(w)
+      and w.pages["tweaks"].current == "dns")
+w.set_ui_mode("expert")
+w.show_group("hardware")
+check("Uzman görünüm", NAV.mode() == "expert" and w.nav["sensors"].isVisibleTo(w) and w.nav["devices"].isVisibleTo(w))
+# komut paleti
+_pi = w.palette_items()
+_tabs = {(i["key"], i["tab"]) for i in _pi if i["kind"] == "tab"}
+check("palet: her sayfa ve alt sekme", {i["key"] for i in _pi if i["kind"] == "page"} == set(keys)
+      and ("programs", "startup") in _tabs and ("tweaks", "context") in _tabs and ("fix", "fxsolve") in _tabs)
+check("palet: anahtar sözcükler gerçek sekmeleri gösterir",
+      all("/" not in k or tuple(k.split("/")) in _tabs for k in NAV.KEYWORDS) and all(k.split("/")[0] in keys
+                                                                                     for k in NAV.KEYWORDS))
+check("palet: yazıcı → Çözüm / Cihazlar", {(i["key"], i.get("tab")) for i in NAV.search(_pi, "yazıcı")}
+      >= {("fix", "fxsolve"), ("desk", None)})
+check("palet: wifi şifresi → ağ bilgisi", ("network", "netinfo") in
+      {(i["key"], i.get("tab")) for i in NAV.search(_pi, "wifi şifre")})
+check("palet: Türkçe büyük harf", NAV.search(_pi, "İNTERNET")[0]["key"] == "network")
+_pal = w.open_palette()
+_pal.edit.setText("başlangıç")
+app.processEvents()
+check("palet: liste süzülür", _pal.list.count() >= 1)
+_it = next(_pal.list.item(i) for i in range(_pal.list.count())
+           if _pal.list.item(i).data(0x0100).get("tab") == "startup")
+_pal._activate(_it)
+app.processEvents()
+check("palet: seçilen sekme açılır", w.current == "programs" and w.pages["programs"].current == "startup"
+      and not _pal.isVisible())
+# Genel bakış
+_hp = w.pages["home"]
+_hp.reload()
+check("Genel bakış: check-up yokken not", _hp.score.text() == "—" and _hp.findings.count() == 0)
+os.makedirs(os.path.join(os.environ["MERGEN_DATA_DIR"], "cache"), exist_ok=True)
+with open(os.path.join(os.environ["MERGEN_DATA_DIR"], "cache", "checkup.json"), "w", encoding="utf-8") as f:
+    json.dump({"score": 71, "time": time.time(), "findings": [
+        {"id": "a", "sev": "crit", "area": "security", "title": "Defender kapalı", "detail": "x", "page": "doctor",
+         "tab": "security"}, {"id": "b", "sev": "ok", "area": "x", "title": "iyi", "detail": ""}]}, f)
+_hp.reload()
+check("Genel bakış: puan ve bulgu", _hp.score.text() == "71" and _hp.findings.count() == 1)
+_hp._open("doctor", "security")
+check("Genel bakış: bulgudan sayfaya", w.current == "doctor" and w.pages["doctor"].current == "security")
+w.pages["doctor"].show_tab("upgrade")
+os.remove(os.path.join(os.environ["MERGEN_DATA_DIR"], "cache", "checkup.json"))
+w.show_page("programs")
 dp = w.pages["device"]
 for _ in range(100):
     app.processEvents()
@@ -532,6 +593,49 @@ sp.toggle_personal()
 check("göz düğmesi hepsini gösterir", not any(v.hidden() for v in sp.cards["general"].values)
       and prefs.get("system_show_personal") is True)
 sp.toggle_personal()
+# tek tip köşeler: tik / ok resmi üretilir; yuvarlak denetimde köşe yüksekliğin yarısını aşmaz (Qt aşarsa kare çizer)
+_ss = T.stylesheet()
+_imgs = [x.split(")")[0] for x in _ss.split("image: url(")[1:]]
+check("tema: onay tiki ve açılır liste oku", len(_imgs) >= 2 and all(os.path.exists(x) for x in _imgs))
+check("tema: köşe ölçüleri", T.R_CTRL * 2 == T.H_CTRL and T.R_BIG * 2 == T.H_BIG and "QPushButton#Chip {{" not in _ss
+      and "border-radius: 16px; padding: 0px 14px; min-height: 32px" in _ss)
+# özet, kapalı kartlar, bölüm atlama
+from mergen.collect import sysummary  # noqa: E402
+check("özet: işlemci adı kısalır", sysummary.cpu_short("11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz")
+      == "Intel Core i5-11400H" and sysummary.cpu_short("AMD Ryzen 7 5800H with Radeon Graphics")
+      == "AMD Ryzen 7 5800H with Radeon Graphics")
+_tiles = {x["id"]: x for x in sysummary.summary(sp.data, tr_, {"uptime_s": 90061,
+                                                           "disk": {"mount": "C:", "free": 2 ** 30, "total": 2 ** 32}})}
+check("özet: kutucuklar", {"pc", "cpu", "memory", "windows", "disk", "uptime"} <= set(_tiles)
+      and _tiles["uptime"]["value"] == "1 gün 1 sa 1 dk" and "1 GB" in _tiles["disk"]["value"])
+check("özet: veri yokken boş, çökmez", sysummary.summary({}, tr_, {}) == [] and sysummary.summary(None, tr_) == [])
+check("özet kartı görünür", not sp.summary.isHidden() and len(sp.summary._items) >= 4)
+_gc = sp.cards["general"]
+from mergen.pages import system as SYSP  # noqa: E402
+check("bölümler kutucuk olarak kapalı başlar", not _gc.expanded and _gc.isHidden() and not sp.tiles["general"].isHidden()
+      and sp.tiles["memory"].sub._full not in ("", "—"))
+check("kutucuk özeti: kişisel bilgi yok", SYSP.headline("general", {"rows": [
+    {"k": "lbl_computer_name", "v": "GIZLI-PC", "s": "r"}, {"k": "lbl_model", "v": "X1"}]}) == "X1"
+      and SYSP.headline("gpu", {"groups": [{"title": "A"}, {"title": "B"}]}) == "A  +1" and SYSP.headline("cpu", {}) == "")
+sp.jump("general")
+app.processEvents()
+check("kutucuğa tıklayınca kart açılır", _gc.expanded and "general" in prefs.get("system_expanded") and not _gc.isHidden()
+      and sp.tiles["general"].property("open") and all(not _l.isHidden() for _b in _gc.blocks for _l, _v in _b[2]))
+_gc.set_expanded(False)
+app.processEvents()
+check("kart kapanınca gizlenir", _gc.isHidden() and "general" not in prefs.get("system_expanded"))
+w.titlebar.search.setText("Seri")
+app.processEvents()
+check("arama: kutucuklar gizli, eşleşen satır görünür", any(not _l.isHidden() for _b in _gc.blocks for _l, _v in _b[2]
+                                                         if "Seri" in _l.text()) and not _gc.isHidden()
+      and sp.tiles["general"].isHidden() and sp.summary.isHidden())
+w.titlebar.search.setText("")
+app.processEvents()
+check("arama bitince kart yine kapalı", _gc.isHidden() and not sp.tiles["general"].isHidden())
+sp.toggle_all()
+check("tümünü aç", all(c.expanded for c in sp.cards.values() if c.data is not None))
+sp.toggle_all()
+check("tümünü kapat", not prefs.get("system_expanded") and not _gc.expanded)
 
 # Sensör servisi: sahte ölçümlerle min / maks / ort, uyarı, CSV
 from mergen import sensor_service  # noqa: E402
@@ -932,9 +1036,6 @@ check("bediz: taze dosya çevrimiçi, ilerleme ilerler",
       and bzp["A1TEST0001"]["remaining"] in (60, 61))
 check("bediz: eski savedAt çevrimdışı", bzp["P1STEST002"]["link"] == "offline" and bzp["P1STEST002"]["stale"])
 check("bediz: bozuk / eski sürüm dosya yok sayılır", bz.parse({"v": 0, "serial": "x"}) is None and bz.parse(None) is None)
-from mergen.desk3d import models as d3m  # noqa: E402
-check("3B yazıcı biçimi modele göre", [d3m.printer3d_shape(x) for x in ("P1S", "X1C", "P1P", "A1", "A1 mini", "?")]
-      == ["enclosed", "enclosed", "open_box", "open_frame", "open_frame", "enclosed"])
 w.show_page("desk")
 dkp = w.pages["desk"]
 deadline = time.time() + 40
@@ -943,7 +1044,6 @@ while dkp.data is None and time.time() < deadline:
     time.sleep(0.05)
 check("cihazlar sayfası doldu", dkp.data is not None and isinstance(dkp.data.get("external"), list))
 check("masa: her cihaz için kart", len(dkp.scene.cards) == len(dkp.data["external"]))
-dkp.set_view("2d")
 app.processEvents()
 dkp.scene.repaint()
 check("masa: bilgisayar parçaları tıklanabilir", {h[1] for h in dkp.scene.hot} >= {"screen", "internal"})
@@ -958,122 +1058,37 @@ check("masa: ad süzgeci", (dkp.set_filter("zzzz-yok"), all(not c.isVisible() fo
 dkp.set_filter("")
 check("Clevo yazma çağrısı yalnızca klavye ışığında", "SetDCHU_Data" not in open(dk.__file__, encoding="utf-8").read())
 
-# ---- 3B masa
-from mergen.widgets import scene3d as s3  # noqa: E402
-cam_ = s3.Camera()
-cam_.target, cam_.dist, cam_.yaw, cam_.pitch = (0.0, 0.0, 0.0), 100.0, 0.0, 30.0
-pr_ = s3.Projector(cam_, 800, 600)
-pt_, z_ = pr_((0.0, 0.0, 0.0))
-check("3B: hedef nokta ekran ortasına düşer", abs(pt_.x() - 400) < 1e-6 and abs(pt_.y() - 300) < 1e-6
-      and abs(z_ - 100) < 1e-6)
-check("3B: sağdaki nokta sağa, yukarıdaki yukarı", pr_((10.0, 0, 0))[0].x() > 400 and pr_((0, 10.0, 0))[0].y() < 300)
-bx_ = s3.box(-1, 0, -1, 1, 2, 1, "body").compute_normals()
-check("3B: kutu normalleri dışa bakar", all(s3.dot(f.normal, s3.sub(s3.centroid([bx_.v[i] for i in f.idx]),
-                                                                   (0, 1, 0))) > 0 for f in bx_.f))
-cyl_ = s3.cylinder(0, 0, 1, 0, 2, "body").compute_normals()
-tub_ = s3.tube(s3.arc((0, 0, 0), 5, 0, 180), 0.5, "body").compute_normals()
-check("3B: silindir / tüp normalleri dışa bakar",
-      all(s3.dot(f.normal, s3.sub(s3.centroid([cyl_.v[i] for i in f.idx]), (0, 1, 0))) > 0 for f in cyl_.f)
-      and len(tub_.f) > 20)
-sc_ = s3.Scene3D()
-sc_.resize(800, 600)
-far_ = s3.Model("far", s3.box(-5, 0, -40, 5, 10, -30, "body"))
-near_ = s3.Model("near", s3.box(-5, 0, 30, 5, 10, 40, "body"))
-sc_.set_models([near_, far_])
-fr_ = sc_.build_frame()
-check("3B: arka yüzler ayıklanır (önden kutunun 3'ten çok yüzü görünmez)",
-      sum(1 for it in fr_ if it[4] is near_) <= 3)
-order_ = [it[4].id for it in fr_]
-check("3B: derinlik sırası (uzak önce çizilir)", order_.index("far") < order_.index("near"))
-models_ok = []
-for k_ in d3m.KINDS:
-    m_ = d3m.build(k_, {"brand": "logitech", "bediz": {"model": "P1S", "progress": 30, "light": "#c4c4c4"}})
-    models_ok.append(len(m_.f) > 5)
-lap_, pp_ = d3m.laptop([({"kind": "usb_a"}, "left", 0.0)], "intel", ["nvidia"])
-check("3B: her tür modeli yüz üretir", all(models_ok) and len(lap_.f) > 50 and len(pp_) == 1)
-v3 = dkp.scene3d
-dkp.set_view("3d")
+# ---- masa: bediz, elle eklenenler, gizleme (yalnızca şema; 3B kaldırıldı)
+check("3B kalıntısı yok", not os.path.exists(os.path.join(ROOT, "mergen", "desk3d"))
+      and not os.path.exists(os.path.join(ROOT, "mergen", "widgets", "scene3d.py"))
+      and not os.path.exists(os.path.join(ROOT, "mergen", "widgets", "laptop3d.py")))
 dkp.load()                                  # sayfa önceden yüklenmiş olabilir: bediz dosyalarıyla tazele
 deadline = time.time() + 40
 while (dkp._busy or not any(d["id"].startswith("bediz:") for d in dkp.data["external"])) \
         and time.time() < deadline:
     app.processEvents()
     time.sleep(0.05)
-dkp.resize(1400, 900)
-app.processEvents()
-img_ = v3.grab().toImage()
-bgc_ = img_.pixelColor(2, img_.height() - 2)
-check("3B: sahne çizilir (boş değil)", any(img_.pixelColor(x, y) != bgc_ for x in range(0, img_.width(), 23)
-                                          for y in range(0, img_.height(), 23)))
-check("3B: bediz yazıcıları masada", {"bediz:A1TEST0001", "bediz:P1STEST002"} <= {m_.id for m_ in v3.models})
-check("3B: çevrimdışı bediz yazıcısı hayalet", next(m_ for m_ in v3.models if m_.id == "bediz:P1STEST002").ghost)
-lapm_ = next(m_ for m_ in v3.models if m_.id == "laptop")
-scr_ = next(f for f in lapm_.mesh.f if f.pick == "screen")
-hit_ = v3.hit(v3.projector()(s3.centroid([lapm_.mesh.v[i] for i in scr_.idx]))[0])
-check("3B: dizüstünün ekran merkezine isabet = laptop", hit_ is not None and hit_[0].id == "laptop"
-      and hit_[1] == "screen")
-got_ = []
-v3.picked.connect(lambda k, p: got_.append(k))
-v3.model_clicked.emit("laptop", "screen")
-check("3B: tıklama ayrıntıyı açar (picked)", got_ == ["screen"] and dkp.current == ("screen", None))
-v3.cam.yaw, v3.cam.pitch, v3.cam.zoom = 99, 5, 9
-v3.cam.clamp()
-check("3B: döndürme / yakınlaşma sınırlı", (v3.cam.yaw, v3.cam.pitch, v3.cam.zoom) == (40.0, 20.0, 1.8))
-v3.reset_view()
-check("3B: görünüm sıfırlanır", (v3.cam.yaw, v3.cam.pitch, v3.cam.zoom) == v3.home)
-# elle eklenen öğeler (desk_items)
+cards_ = {c.dev["id"] for c in dkp.scene.cards}
+check("masa: bediz yazıcıları kart olarak", {"bediz:A1TEST0001", "bediz:P1STEST002"} <= cards_)
 it_ = dk.add_manual_item("printer3d", "Elle P1S", "P1S")
 dkp._refresh_manual()
 mid_ = "manual:" + it_["id"]
-check("masa: elle eklenen öğe sahnede", any(m_.id == mid_ for m_ in v3.models)
-      and any(c.dev["id"] == mid_ for c in dkp.scene.cards))
-pos0_ = next(m_ for m_ in v3.models if m_.id == mid_).lo
-dk.move_manual_item(mid_)
-dkp._refresh_manual()
-check("masa: yer değiştir", prefs.get("desk_items")[0]["slot"] == 1
-      and next(m_ for m_ in v3.models if m_.id == mid_).lo != pos0_)
+check("masa: elle eklenen öğe sahnede", any(c.dev["id"] == mid_ for c in dkp.scene.cards))
 dkp.show_detail("device", next(d for d in dkp.data["external"] if d["id"] == mid_))
 dkp.show_detail("device", next(d for d in dkp.data["external"] if d["id"] == "bediz:A1TEST0001"))
 check("masa: 3B yazıcı ayrıntısı açılır", dkp.dlay.count() > 3)
 dk.remove_manual_item(mid_)
 dkp._refresh_manual()
-check("masa: elle eklenen öğe kaldırılır", not prefs.get("desk_items") and not any(m_.id == mid_ for m_ in v3.models))
-# biçimler, kasa, özelleştirme
-check("3B: her biçim yüz üretir", all(len(d3m.build(k_, {"style": s_}).f) > 5
-                                      for k_, ss_ in d3m.STYLES.items() for s_ in ss_))
-check("3B: AirPods → kulak içi biçimi", d3m.auto_style("headset", {"name": "AirPods Pro"}) == "earbuds"
-      and d3m.style_of("headset", {"name": "AirPods Pro", "style": "studio"}) == "studio")
-hp_ = {"kind": "hdmi"}
-lapb_, ppb_ = d3m.laptop([(hp_, "back", 0.0)], "intel", ["nvidia"])
-check("3B: HDMI dizüstünün arkasında", ppb_[id(hp_)][2] < 0)
-for cool_ in d3m.COOLING:
-    tw_, twp_ = d3m.tower([(hp_, "back", 0.0)], "nvidia", 2, cool_, "intel")
-    check(f"3B: kasa ({cool_}) cam + iç parçalar", any(f.alpha < 1 for f in tw_.f)
-          and any(f.zorder < 0 for f in tw_.f) and any(f.pick == "screen" for f in tw_.f) and id(hp_) in twp_)
-ext0_ = next((d for d in dkp.data["external"] if d.get("kind") in d3m.STYLES and not d.get("manual")), None)
+check("masa: elle eklenen öğe kaldırılır", not prefs.get("desk_items")
+      and not any(c.dev["id"] == mid_ for c in dkp.scene.cards))
+ext0_ = next((d for d in dkp.data["external"] if not d.get("manual")), None)
 if ext0_:
-    nf0_ = len(next(m_ for m_ in v3.models if m_.id == ext0_["id"]).mesh.f)
-    alt_ = next(s_ for s_ in d3m.STYLES[ext0_["kind"]] if s_ != d3m.style_of(ext0_["kind"], ext0_))
-    dkp._set_style(ext0_, alt_)
-    check("masa: biçim seçimi uygulanır", prefs.get("desk_styles")[ext0_["id"]] == alt_
-          and next(d for d in dkp.data["external"] if d["id"] == ext0_["id"])["style"] == alt_)
     dkp._hide(ext0_)
     check("masa: cihaz gizlenir", ext0_["id"] in prefs.get("desk_hidden")
-          and not any(m_.id == ext0_["id"] for m_ in v3.models))
-dk.set_pc_pref(form="tower", cooling="liquid")
-dkp._refresh_manual()
-check("masa: kasa görünümü", any(f.zorder < 0 for f in next(m_ for m_ in v3.models if m_.id == "laptop").mesh.f))
-dkp._toggle_show("labels")
-check("masa: etiketler kapatılır", not v3.show_labels)
+          and not any(c.dev["id"] == ext0_["id"] for c in dkp.scene.cards))
 dkp._reset_desk()
-check("masa: sıfırla", not prefs.get("desk_hidden") and not prefs.get("desk_styles") and v3.show_labels
-      and dk.pc_pref()["form"] == "auto" and (not ext0_ or any(m_.id == ext0_["id"] for m_ in v3.models)))
-v3.set_filter("zzzz-yok")
-check("3B: ad süzgeci", not any(m_.id.startswith("bediz:") for m_ in v3.models if isinstance(m_.id, str)))
-v3.set_filter("")
-dkp.set_view("2d")
-check("masa: görünüm tercihi", prefs.get("desk_view") == "2d" and dkp.stack.currentIndex() == 1)
-dkp.set_view("3d")
+check("masa: sıfırla", not prefs.get("desk_hidden")
+      and (not ext0_ or any(c.dev["id"] == ext0_["id"] for c in dkp.scene.cards)))
 w.show_page("system")
 
 w.titlebar.search.setText("intel")
@@ -1097,27 +1112,6 @@ w.close()
 app.processEvents()
 monitor().stop()
 check("pencere konumu kaydedilir", bool(json.load(open(prefs.path, encoding="utf-8")).get("window_geometry")))
-
-# Güç sekmesi — dizüstünün içi (3B): sıcaklık rengi, model kurulumu, yandan hava çıkışı, çizim, canlandırma adımı
-from mergen.widgets import laptop3d as L3  # noqa: E402
-check("ısı rengi: bilinmiyor = serin gri", L3.heat_color(None).name() == L3.heat_color(20).name())
-check("ısı rengi: sıcak kırmızıya kayar", L3.heat_color(95).red() > L3.heat_color(40).red())
-_li = L3.LaptopInterior()
-_li.resize(700, 440)
-_li.set_data({"cpu": {"temp": 80, "load": 50}, "gpu": {"temp": 60, "load": 10},
-              "fans": [{"name": "cpu", "rpm": 4000, "duty": 70, "temp": 80},
-                       {"name": "gpu", "rpm": 3000, "duty": 50, "temp": 60}],
-              "battery": {"percent": 55, "health": 90, "charging": True}})
-_ids = {m.id for m in _li.models}
-check("3B iç: parçalar kurulur", {"cpu", "gpu", "fan_cpu", "fan_gpu", "battery"} <= _ids)
-_l, _r = L3.air_pos(-11.4, -6.2, -1, 0.99, 0.5), L3.air_pos(11.4, -6.2, 1, 0.99, 0.5)
-check("3B iç: hava işlemci fanından sola, ekran kartı fanından sağa çıkar", _l[0] < -L3.W and _r[0] > L3.W)
-_li._tick()
-check("3B iç: çizim boş değil", not _li.grab().isNull())
-_li.set_data({})
-check("3B iç: veri yokken de kurulur (pil yok)", any(m.id == "battery" for m in _li.models))
-_li.stop()
-_li.deleteLater()
 
 print("tepsi + mini pencere (tepsi simgesi oluşturulmaz)")
 from mergen import tray as TRY  # noqa: E402
@@ -1619,6 +1613,132 @@ check("klavye denemesi çift basma yakalar", _kt.seen == {30} and _kt.double == 
 _sc = FX.ScreenTest()
 _sc.resize(40, 30)
 check("ekran denemesi düz renk", _sc.grab().toImage().pixelColor(5, 5).name() == "#ffffff")
+w.show_page("system")
+
+# ---- G: konsol, CLI karşılıkları, envanter, destek paketi, watch, MCP (prompt + kurulum)
+from mergen import cli as CLI2, mcp as MCP2, mcp_setup as MS  # noqa: E402
+from mergen.collect import inventory as INV  # noqa: E402
+from mergen.widgets import console as CON  # noqa: E402
+check("CLI karşılıkları gerçek komut", all(v.split()[0] in CLI2.COMMANDS for v in NAV.CLI.values())
+      and all(k.split("/")[0] in keys for k in NAV.CLI))
+check("CLI karşılığı: sekme önce", NAV.cli_for("doctor", "hogs") == "mergen hogs" and NAV.cli_for("doctor", "yok") ==
+      "mergen checkup" and NAV.cli_for("desk") is None)
+check("konsol: bölme (yol, tırnak, mergen öneki)", CON.split(r'mergen who-locks "C:\Program Files\x"') ==
+      ["who-locks", r"C:\Program Files\x"] and CON.split("net status --json") == ["net", "status", "--json"])
+check("konsol: Tab tamamlar", CON.complete("wat", CLI2.COMMANDS) == ("watch ", ["watch"])
+      and CON.complete("net h", CLI2.COMMANDS)[0] == "net history " and len(CON.complete("s", CLI2.COMMANDS)[1]) > 3
+      and CON.complete("zzz", CLI2.COMMANDS) == ("zzz", []))
+_lines = []
+CLI2._local.stream = _lines.append
+check("watch: JSON satırları", CLI2.run(["watch", "--count", "2", "--interval", "0.5"]) == (0, "")
+      and len(_lines) == 2 and {"t", "cpu", "mem", "net_r"} <= set(json.loads(_lines[0])))
+CLI2._local.stream = None
+check("watch: kötü değer", CLI2.run(["watch", "--interval", "x"])[0] == 2)
+check("mcp-setup: bilinmeyen hedef", CLI2.run(["mcp-setup", "uzay"])[0] == 2)
+check("mcp-setup: --yes olmadan yazmaz", CLI2.run(["mcp-setup", "desktop"])[0] == CLI2.NEEDS_YES)
+_inv = {"collected": "2026-12-07T10:00:00", "computer": "PC1", "user": "ali", "domain": None, "manufacturer": "X",
+        "model": "M", "serial": "S123", "uuid": "U", "cpu": "C", "memory_modules": [{"size_gb": 8}],
+        "gpus": [{"name": "G"}], "disks": [{"model": "D", "size_gb": 512, "serial": "DS"}],
+        "network": [{"name": "N", "mac": "AA-BB", "ipv4": ["10.0.0.2"]}], "bitlocker": {"C:": "on"},
+        "secure_boot": True, "product_key": "*****-ABCDE", "software": [{"name": "a"}, {"name": "b"}]}
+_st = INV.strip(_inv)
+check("envanter: kişisel alanlar çıkar", _st["serial"] is None and _st["computer"] is None and
+      _st["network"][0]["mac"] is None and _st["disks"][0]["serial"] is None and _st["product_key"] is None
+      and _st["model"] == "M" and _inv["serial"] == "S123")
+_f = INV.flat(_st)
+check("envanter: düz satır", _f["software_count"] == 2 and _f["memory_modules"] == 1 and _f["macs"] == ""
+      and _f["bitlocker"] == "C: on" and _f["secure_boot"] == "on" and list(_f) == INV.CSV_COLS)
+_cp = os.path.join(os.environ["MERGEN_DATA_DIR"], "inv.csv")
+INV.write(_cp, _st, append=True)
+INV.write(_cp, _st, append=True)
+with open(_cp, encoding="utf-8-sig") as _fh:
+    _rows = _fh.read().strip().splitlines()
+check("envanter: CSV ekleme (tek başlık)", len(_rows) == 3 and _rows[0].startswith("collected,"))
+check("envanter: HTML", "<table>" in INV.to_html(_st) and "S123" not in INV.to_html(_st))
+check("destek paketi: maskeleme", CLI2._it._mask(r"C:\Users\ali\x ali PC1", [r"C:\Users\ali", "ali", "PC1"]) ==
+      r"<…>\x <…> <…>")
+# MCP: araçlar ve prompt'lar
+_tl = {x["name"]: x for x in MCP2.tool_list()}
+check("MCP: envanter / destek paketi araçları", "inventory" in _tl and "support_bundle" in _tl
+      and not _tl["support_bundle"]["annotations"]["readOnlyHint"]
+      and not _tl["support_bundle"]["annotations"]["destructiveHint"])
+_r = MCP2.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+check("MCP: prompts yeteneği", "prompts" in _r["result"]["capabilities"])
+_r = MCP2.handle({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"})
+check("MCP: prompt listesi", {"checkup", "slow_pc", "no_internet", "something_broken", "inventory_report"}
+      <= {x["name"] for x in _r["result"]["prompts"]})
+_r = MCP2.handle({"jsonrpc": "2.0", "id": 3, "method": "prompts/get",
+                  "params": {"name": "something_broken", "arguments": {"topic": "printer"}}})
+check("MCP: prompt içeriği", "printer" in _r["result"]["messages"][0]["content"]["text"])
+check("MCP: bilinmeyen prompt", "error" in MCP2.handle({"jsonrpc": "2.0", "id": 4, "method": "prompts/get",
+                                                        "params": {"name": "yok"}}))
+check("MCP: prompt'lar gerçek araçları anar", all(any(n in fn({"topic": "x"}) for n in MCP2.TOOLS)
+                                                   for _d, _a, fn in MCP2.PROMPTS.values()))
+# MCP kurulumu: sahte APPDATA'da Claude Desktop dosyası (gerçek dosyaya dokunulmaz)
+_old_appdata = os.environ.get("APPDATA")
+_fake = os.path.join(os.environ["MERGEN_DATA_DIR"], "appdata")
+os.makedirs(os.path.join(_fake, "Claude"))
+_cfg = os.path.join(_fake, "Claude", "claude_desktop_config.json")
+with open(_cfg, "w", encoding="utf-8") as _fh:
+    json.dump({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}, _fh)
+os.environ["APPDATA"] = _fake
+try:
+    _e = MS.server_entry()
+    check("MCP kurulumu: komut", os.path.exists(_e["command"]) and "mergen.mcp" in " ".join(_e["args"]))
+    check("MCP kurulumu: durum", MS.desktop_status()["state"] == "absent" and MS.desktop_status()["path"] == _cfg)
+    MS.desktop_apply()
+    with open(_cfg, encoding="utf-8") as _fh:
+        _d = json.load(_fh)
+    check("MCP kurulumu: yazar, diğerlerini korur, yedek alır", _d["mcpServers"]["mergen"] == _e and
+          _d["mcpServers"]["other"] == {"command": "x"} and _d["theme"] == "dark" and os.path.exists(_cfg + ".bak-mergen"))
+    check("MCP kurulumu: zaten ekli", MS.desktop_status()["state"] == "same")
+    check("MCP kurulumu: karşılaştırma", MS.compare({"command": "a", "args": []}, {"command": "b", "args": []}) ==
+          "different" and MS.compare(None, _e) == "absent")
+    with open(_cfg, "w", encoding="utf-8") as _fh:
+        _fh.write("{bozuk")
+    check("MCP kurulumu: bozuk dosyaya dokunmaz", MS.desktop_status()["state"] == "broken"
+          and _raises(MS.desktop_apply, ValueError))
+    check("MCP kurulumu: Claude Code komutu", MS.code_add_argv(_e)[:5] == ["claude", "mcp", "add", "--scope", "user"]
+          and "--" in MS.code_add_argv(_e))
+finally:
+    if _old_appdata is None:
+        os.environ.pop("APPDATA", None)
+    else:
+        os.environ["APPDATA"] = _old_appdata
+# konsol çekmecesi
+w.open_page("doctor", "hogs")
+_c = w.toggle_console()
+app.processEvents()
+check("konsol açılır", not _c.isHidden() and _c.page_cmd.text() == "mergen hogs")
+check("konsol: CLI karşılığını kopyala", w.copy_cli() == "mergen hogs")
+_c.run("version")
+for _ in range(100):
+    app.processEvents()
+    if not _c.busy:
+        break
+    time.sleep(0.02)
+check("konsol: komut çalışır", "mergen " in _c.out.toPlainText().splitlines()[-1] and not _c.busy)
+_c.run("watch --interval 0.5")
+time.sleep(0.8)
+app.processEvents()
+_c.stop()
+for _ in range(100):
+    app.processEvents()
+    if not _c.busy:
+        break
+    time.sleep(0.02)
+check("konsol: akış durdurulur", not _c.busy and '"cpu"' in _c.out.toPlainText())
+_c.run("open programs")
+check("konsol: open pencerede sekme açar", w.current == "programs" and not _c.busy)
+_c.run("clear")
+check("konsol: clear", _c.out.toPlainText() == "")
+check("palet: konsol ve MCP eylemleri", {"console", "mcp"} <= {i["key"] for i in w.palette_items() if i["kind"] == "action"})
+w.toggle_console()
+check("konsol kapanır", _c.isHidden())
+_md = w.show_mcp_setup()
+app.processEvents()
+check("MCP penceresi açılır (yazmadan)", _md.isVisible() and set(_md.boxes) == {"desktop", "code"})
+_md.reject()
 w.show_page("system")
 
 print()

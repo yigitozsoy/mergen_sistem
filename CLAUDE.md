@@ -1,5 +1,5 @@
 > **Ortak hafıza:** Çalışma tarzı, tasarım zevki ve iş akışı kuralları `C:\Users\yigit\Documents\bilig\AGENTS.md` dosyasında (tek kaynak, tüm hesaplar ve Gemini için).
-> İşe başlarken onu ve `C:\Users\yigit\Documents\bilig\20 Projeler\mergen\DEVIR.md` dosyasını oku; kullanıcı "devret" deyince DEVIR.md'nin en üstüne kayıt ekle.
+> İşe başlarken onu ve `C:\Users\yigit\Documents\bilig\20 Projeler\Uygulamalar\mergen\DEVIR.md` dosyasını oku; kullanıcı "devret" deyince DEVIR.md'nin en üstüne kayıt ekle.
 > Uygulamalar `C:\Users\yigit\OneDrive\Desktop\apps\<ad>` altında.
 
 # mergen — Claude için proje notları ve yapım planı
@@ -222,60 +222,48 @@ Bu sekmedeki hiçbir işlem varsayılan olarak seçili gelmez; mergen yalnızca 
 
 ---
 
-### Cihazlar sekmesi — 3B masa (2026-11-24 yapıldı; ilk plan aşağıda, sapmalar bölüm 7'de)
-Kullanıcı isteği: cihazlar masanın üstünde **3B** görünsün — ortada dizüstü, önünde klavye, sağda fare, kulaklık,
-hoparlör, telefon, bir yazıcı ve bir **3B yazıcı (Bambu P1S)**. Bugünkü 2B şema (`pages/desk.py` DeskScene) kalır;
-üstte "3B / Şema" anahtarı, varsayılan 3B. Sağdaki ayrıntı paneli (ses/kamera denemesi, sürücü, girişler…) aynen
-kullanılır, yalnızca seçim 3B sahneden gelir.
+### Cihazlar sekmesi — 3B masa (KALDIRILDI 2026-12-04)
+2026-11-24'te QPainter'lı kendi 3B motoruyla masa (`desk3d/`, `widgets/scene3d.py`) ve Güç › "Dizüstünün içi"
+(`widgets/laptop3d.py`) yapıldı; kullanıcı beğenmedi, ikisi de silindi. Cihazlar yalnızca 2B şema. **3B görsel
+önerme / geri getirme.** bediz okuyucu, elle ekleme (`desk_items`) ve gizleme (`desk_hidden`) kaldı; `desk_view`,
+`desk_styles`, `desk_slots`, `desk_pc`, `desk_show`, `dev_inside*` tercihleri artık okunmuyor.
 
-**Teknik karar: kendi küçük 3B motoru, QPainter ile** (`mergen/widgets/scene3d.py`).
-- Neden Qt3D / QtQuick3D / OpenGL değil: PyQt6-3D kurulu değil (ayrı paket, paketi büyütür); QtQuick3D QML ister
-  (spec'te dışlı); QOpenGLWidget gölgelendirici + sürücü bağımlılığı getirir, offscreen duman testinde ve `grab()` ile
-  ekran görüntüsünde çizmez. Sahne düşük poligonlu (< ~3000 yüz) → QPainter'da sürükleme sırasında akıcı.
-- Motor: `Mesh` (köşeler + yüzler + yüz rengi rolü), ilkel üreticiler: kutu, pahlı kutu, silindir, yay/borulu kemer
-  (kulaklık bandı), poligon ekstrüzyonu, kablo için tüp-çizgi. `Camera` (yaw/pitch/uzaklık, perspektif). Tek yönlü ışık
-  + ortam ışığı ile **düz gölgelendirme** (yüz normali · ışık → tema renginin açık/koyu tonu), arka yüz ayıklama,
-  ressam algoritması (yüzleri derinliğe göre sırala). Projeksiyon yalnızca kamera / veri değişince yeniden hesaplanır;
-  sürekli animasyon yok (gizli sekmede hiç çizim yok).
-- Etkileşim: sürükle = masanın çevresinde döndür (yaw ±40°, pitch 20–60°), tekerlek = yakınlaş, çift tık = sıfırla,
-  üzerine gelince model ince çerçeveyle vurgulanır, tıklayınca seçilir (isabet: en öndeki yüzün poligonu içeren model).
-  Her modelin üstünde yüzen küçük etiket (ad + pil / durum); çakışan etiketler dikey kaydırılır.
+### Sıradaki plan — kullanım kolaylığı ve eksikler (2026-12-04; A + B + C + D + G yapıldı, E / F öneri)
+Kullanıcı: 3B görsellerden (Cihazlar 3B masa, Güç › Dizüstünün içi) vazgeçti, "sevmedim"; Sistem sekmesi "aşağı in
+in bitmiyor"; düğme köşeleri uyumlu olsun; IT çalışanı ve ev kullanıcısı için eksikleri düşün.
+Bugünkü durum (ekran görüntüleriyle): 14 sekme (sol çubuk taşıyor, kaydırılıyor), CLI 40+ komut, MCP 49 araç
+(readOnly / destructive işaretli), uygulama içi konsol yok, kurulumda PATH'e eklenmiyor.
 
-**Görünüm (minimalist, tema renkleriyle):** AMOLED siyah zemin, masa koyu gri ince bir levha (yumuşak kenar çizgisi),
-modeller gri tonlarında (card / surface / text3); renk yalnızca küçük marka çıkartması (NVIDIA, logitech, HyperX…
-`brands.BRANDS` rengiyle yazı rozeti — gerçek logo yok) ve durum ışıkları (yazdırıyor, şarj oluyor). **Gerçek ürünlerin
-birebir kopyası yapılmaz**: tür başına genel, sade biçimler (TKL klavye, oyuncu faresi, standlı kulak üstü kulaklık,
-küçük yuvarlak hoparlör, ayaklı monitör, mürekkep tanklı yazıcı, kapalı kutu 3B yazıcı, açık çerçeve 3B yazıcı, telefon,
-USB çoklayıcı, harici disk, kumanda, arka duvarda TV). Açık temada aynı sahne açık tonlarla.
-
-**Yerleşim** (masa koordinatı, cm; `desk3d/layout.py`): dizüstü ortada, monitör arkada, klavye önde, fare sağda,
-kulaklık solda standında, hoparlör sol arkada, telefon sağ önde, yazıcı sağ arka köşede, 3B yazıcı sol arka köşede (ya
-da masanın yanındaki küçük sehpada), TV arka duvarda. Aynı türden ikincisi bir sonraki yuvaya. Bağlı olmayan cihaz
-yarı saydam "hayalet". Kablolar: cihazdan dizüstünün o yandaki girişine masa üstünde yatan ince tüp (giriş eşleşmesi
-2B'deki gibi); kablosuzlar (Bluetooth / 2.4 GHz / ağ) havada kesikli yay + küçük simge.
-
-**3B yazıcı verisi:** mergen yazıcıya kendisi bağlanmaz (MQTT / erişim kodu bediz'in işi; bediz'in Credential
-Manager kayıtları **asla okunmaz**). Yalnızca bediz'in masaüstü bileşeni için yazdığı durum dosyaları salt okunur:
-`%LOCALAPPDATA%\bediz\Widgets\State\<SERİ>.json` (sözleşme v1, `..\bediz\windows\docs\widget-state.md`: name, model,
-link, state, progress, remainingMinutes, temps, ams…; `savedAt` 30 dk'dan eskiyse "çevrimdışı"). Model alanına göre
-biçim: P1S / X1C / X1E → kapalı kutu, P1P → açık kutu, A1 / A1 mini → açık çerçeve. Ayrıntı panelinde durum, ilerleme,
-kalan süre, sıcaklıklar ve "bediz'de aç" (`bediz://printer/<seri>`). `collect/bediz.py` yazılır.
-P1S masaya kendiliğinden eklenmez (kullanıcı bir daha sorulmasını istemiyor); yalnızca bediz kayıtları + elle eklenenler.
-
-**Elle eklenen masa öğeleri:** Windows'un göremediği şeyler (bediz'de olmayan 3B yazıcı, 3.5 mm jaklı hoparlör /
-kulaklık, ağda görünmeyen yazıcı) için "Masaya ekle" menüsü: tür + ad (+ 3B yazıcı modeli), tercihte `desk_items`
-listesi; sağ tıkla kaldır / yer değiştir. Elle eklenenler "elle eklendi" rozetiyle, veri yok.
-
-**Dosyalar:** `mergen/widgets/scene3d.py` (motor), `mergen/desk3d/models.py` (tür başına parametrik model üreticileri),
-`mergen/desk3d/layout.py` (yuvalar, kablolar), `mergen/collect/bediz.py`, `pages/desk.py` (3B / Şema anahtarı,
-`DeskScene3D`, aynı `picked` sinyali).
-
-**Yapım sırası:** 1) motor + masa + dizüstü (döndür / yakınlaş / tıkla) → 2) tüm tür modelleri → 3) yerleşim, kablolar,
-etiketler → 4) ayrıntı paneline bağlama, 2B/3B anahtarı → 5) bediz okuyucu + 3B yazıcı modelleri + elle ekleme →
-6) iki temada ekran görüntüsüyle ince ayar, paket denetimi.
-**Testler:** projeksiyon / arka yüz ayıklama / derinlik sırası birim testleri; her model üreticisi yüz üretir; sahne
-offscreen `grab()` boş değil; dizüstünün ekran merkezine isabet = "laptop"; geçici LOCALAPPDATA'da sahte bediz durum
-dosyası (A1 ve P1S) okunur, eski `savedAt` çevrimdışı sayılır; `desk_items` ekle / kaldır. Ağ yok, yazma yok.
+**A. ✅ Görsel düzen (tek tip ölçüler, `theme.py` sabitleri):** tüm düğme / çip / rozet / arama / tek satır girişler
+tam yuvarlak (yükseklik/2; çip ve küçük düğme 32, birincil 36); kart, menü, açılır panel 12; tablo satırı, ipucu 6;
+onay kutusu 6 + tik simgesi (şu an işaretli kutu düz gri kare). Kod içindeki `setStyleSheet` köşe değerleri
+(desk.py, performance.py, kblight.py) temaya taşınır. Şu an: düğme 16 (yüksekliğe göre yarım yuvarlak), Pill 18,
+Chip 8, Badge 8, giriş 8, kart 12, gezinme 10.
+**B. ✅ 3B'yi kaldır:** `desk3d/`, `widgets/scene3d.py`, `widgets/laptop3d.py` silinir; Cihazlar yalnızca şema (biçim
+menüsü `desk3d.models.STYLES`'a bağlı — sadeleşir); Güç sekmesi fan / sıcaklık kartlarıyla başlar. Testler ayıklanır.
+**C. ✅ Sistem sekmesi:** üstte tek ekranlık **Özet** (model, işlemci, bellek, ekran kartı, disk boş alanı, Windows,
+pil sağlığı, çalışma süresi, garanti / destek bağlantısı); kartlar varsayılan **kapalı** (başlık + 2–3 ana satır,
+"Tüm ayrıntılar" ile açılır), solda bölüm atlama listesi.
+**D. ✅ (2026-12-07) Sekmeleri grupla (14 → 5):** Genel bakış (yeni ana sayfa: puan, kritik bulgular, hızlı işlemler) ·
+Donanım (Sistem, Aygıtlar, Cihazlar, Sensörler, Güç) · İzleme (Performans, Görevler) · Sorun çözme (Teşhis, Çözüm,
+İnternet, Sağlık) · Bakım (Programlar, Temizlik, Windows ayarları). Alt sayfalar üstte çip. **Ctrl+K komut paleti**:
+tüm sekme / eylem / ayarda arar ("yazıcı", "wifi şifresi"). Basit / Uzman görünümü.
+**E. Ev kullanıcısı için eksikler:** kayıtlı Wi-Fi şifrelerini göster (onaylı), tek tık bakım (önce / sonra),
+pil raporu (`powercfg /batteryreport`), büyük dosya bulucu, "yeni bilgisayara taşı" (winget export + Wi-Fi profilleri +
+mergen ayarları → içe aktar), basit yedek (klasörleri harici diske, zamanlanmış robocopy), Hızlı Yardım (Quick Assist)
+başlatıcısı, disk dolu / SMART / pil düşüşü bildirimleri.
+**F. IT çalışanı için eksikler:** envanter / varlık raporu (seri, model, MAC, lisans, garanti, yazılımlar; CSV / HTML;
+`inventory` CLI ile çok makineden toplanır), **destek paketi** (rapor + check-up + günlükler tek zip, kişisel bilgiler
+çıkarılmış), etki alanı / Entra / Intune durumu (`dsregcmd /status`), gpresult özeti, yerel kullanıcı / gruplar,
+BitLocker kurtarma anahtarı yedeklendi mi, eşlenmiş sürücüler, proxy / VPN, sertifika süreleri, saat eşitleme (w32tm),
+hosts dosyası, ağ araçları (ping, tracert, kapı denetimi, DNS sorgusu, Wake-on-LAN), Windows araçları ızgarası
+(devmgmt, services, eventvwr, compmgmt, gpedit, regedit, msinfo32).
+**G. ✅ (2026-12-07) Konsol / CLI / MCP:** uygulama içi konsol çekmecesi (Ctrl+`, mergen komutları + otomatik tamamlama; her arayüz
+eyleminde "CLI karşılığını kopyala"); kurulumda `mergen` komutu PATH'e (konsol alt sistemli küçük `mergen-cli.exe`,
+borulamada çıktı düzgün); Ayarlar'da "Claude'a MCP olarak ekle" (onaylı, kurulu exe'yi `--mcp` ile yazar; `.mcp.json`
+şu an geliştirme Python'unu gösteriyor); yeni komutlar `inventory`, `support-bundle`, `watch` (JSON akışı); MCP
+prompt'ları ("check-up yap ve açıkla").
+Önerilen sıra: A + B + C (görünür, küçük risk) → D → G → E / F seçilerek.
 
 ## 4. Klasör yapısı (hedef)
 ```
@@ -327,7 +315,7 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
    yönlendirilmiş motor) ile; gerçek sistem ayarı testte asla değişmez.
 8. ✅ (2026-11-24, 0.2) **Paketleme:** PyInstaller + Inno (yardımcı exe dahil), `mergen.exe --selfcheck`, taşınabilir zip; tamga
    kataloğuna ekleme (tamga reposunda, kullanıcı isteyince). Spec'te QtMultimedia dışlanmamalı (ses / kamera denemesi).
-9. ✅ (2026-11-24) **Cihazlar 3B masa:** motor, tür modelleri, yan sehpalar, kablolar / kablosuz yaylar, bediz okuyucu, elle ekleme, 3B / Şema anahtarı.
+9. ✅ (2026-11-24) ~~**Cihazlar 3B masa**~~ — 2026-12-04 kaldırıldı (bediz okuyucu ve elle ekleme kaldı).
 10. ✅ (2026-12-01, 1.0) **Teşhis (IT aracı):** check-up, güvenlik / madenci taraması, kaynak tüketenler, yükseltme danışmanı, winget hızlı kurulum, 11 yeni CLI komutu + 14 MCP aracı. Defender taraması, winget kurulumu ve CLI temizliği gerçek sistemde yalnızca önizlemeyle (--yes'siz) denendi.
 11. ✅ (2026-12-03) **İnternet:** durum zinciri + neden kopuk, bağlantı bilgileri, modem / router, çevredeki Wi-Fi, ağdaki cihazlar, kopma geçmişi; `net` CLI + 3 MCP aracı. Hız ölçümü, dış IP, Düzelt işlemleri ve `netwatch` gerçek kopmada denenmedi; kopuk durumlar sahte veriyle sınandı.
 12. ✅ (2026-12-03) **Çözüm:** ne çalışmıyor, ne değişti, yedek, hesaplar ve erişim, bağlantılar, kilitli dosya, hata kodu, donanım denemesi; 8 CLI komutu + 8 MCP aracı. Yazdırma kuyruğu temizleme ve program kapatma gerçekte denenmedi.
@@ -484,29 +472,10 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
 - Ayrıntı panelini temizlerken `it.widget()`'ı bir değişkende tut: `setParent(None)` sonrası ikinci `it.widget()`
   None döner. Desk sayfası betiği scratchpad klasöründen (cwd) çalıştırılınca Python yerel olarak çöktü (0xC0000409);
   ekran görüntüsü betiklerini repo kökünden çalıştır.
-- **3B masa** (`widgets/scene3d.py` motor, `desk3d/models.py`, `desk3d/layout.py`, `desk3d/view.py`): ressam
-  algoritması büyük yüzlerde (masa üstü) yanılıyordu → çizim sırası katmanlı: `Model.layer` 0 zemin (masa, sehpalar),
-  1 kablolar, 2 nesneler model model uzaktan yakına; her modelde `Face.decal` (çıkartma, tuş, giriş) en son. Kamera
-  `fit()` yalnızca veri / boyut değişince, izdüşümün kapladığı alanı ölçerek (döndürürken yakınlık sabit).
-  Yeni ilkelde normal yönü: `extrude` çokgeni kendisi çevirir, tüp / serbest yüz `hint` noktasından uzağa çevrilir.
-- **Yerleşim (kullanıcı isteği):** yazıcılar sağdaki, 3B yazıcı ve TV soldaki sehpada (`SPOTS`, yer "L"/"R", sıra z'de);
-  sehpa yalnızca üstünde bir şey varsa çizilir. Type-C girişe takılı çoklayıcı dizüstünün yanında, adı "USB-C
-  çoklayıcı" (`device_label`; yonga adı "Generic SuperSpeed USB Hub"), arkasındaki cihazların kabloları ona gider.
-  Dizüstünün öbür yanına giden kablo gövdenin altından değil arkasından (z = -20) dolaşır.
 - **bediz** (`collect/bediz.py`): dosyalar `%LOCALAPPDATA%\bediz\Widgets\State` (belgedeki "Bambu Bar" klasörü de
   denenir), `default.json` atlanır, url alanı `bediz://`. Smoke test geçici LOCALAPPDATA'ya sahte A1 / P1S yazar;
   Cihazlar sayfası daha önce yüklenmiş olabileceği için testte `dkp.load()` ile tazelenir. Elle eklenenler
-  `desk_items` tercihinde (`id`, `kind`, `name`, `model`, `slot`), görünüm `desk_view` ("3d" / "2d").
-- **Masa özelleştirme** (`pages/desk.py` `compose()`): toplanan veri tercihlerle birleştirilir — `desk_styles`
-  {id: biçim}, `desk_slots` {id: n}, `desk_hidden` {id: ad}, `desk_pc` {form auto/laptop/tower, cooling air/liquid},
-  `desk_show` {labels, cables, links}. Biçimler `desk3d/models.STYLES` (tür başına genel "… tarzı" aileler, gerçek
-  ürün kopyası değil); ad tahmini `AUTO` regex'leri (AirPods → earbuds, telefonun yanındaki yuvaya). Ekstra türler
-  (optical, dock, tablet, vr, router, macropad, lamp, cardreader) yalnızca "Masaya ekle" ile gelir. Sağ tık her
-  cihazda (biçim / yer değiştir / gizle), bilgisayarda biçim + soğutma; "Masa" menüsü + "Masayı sıfırla".
-- **Kasa ve içi boş modeller:** `Face.zorder` (kabuk iç yüzü −2, iç parçalar −1, kabuk dışı 0, cam 1) + `Face.alpha`
-  cam; `models.hollow()` bunu kurar (kasa, kapalı 3B yazıcı, AMS). Cam yüz (alpha < 0,5) isabette atlanır. Kasada cam
-  −x yanda, anakart +x duvarda, kasa masanın sağında (cam kameraya bakar). İç parçalar "dark" rolüyle neredeyse
-  siyah görünüyordu → "key" / "metal" / "light". HDMI / DP / LAN (`BACK_KINDS`) dizüstünün arkasına.
+  `desk_items` tercihinde (`id`, `kind`, `name`, `model`), gizlenenler `desk_hidden` ({id: ad}).
 - **Tablo çizimi hızı** (`widgets/table.py`): stil sayfalı QTreeView hücresi (QStyleSheetStyle) ~80 µs, kaydırmada her
   karede ~230 hücre → Programlar 25–35 ms/kare takılıyordu. `DataTable.drawRow` satırı tek Python çağrısında doğrudan
   satır sözlüğünden çizer (Qt data() turu yok), renkler kare başına bir kez, metin genişliği önbellekte → ~10 ms.
@@ -544,13 +513,6 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   açılmadıkça okunmaz), çekirdek başına saat (PDH `Processor Information(*)\% Processor Performance × Processor
   Frequency`), 1 saatlik geçmiş (grafik piksel başına en yüksek değere seyreltir). Görünüm menüsünde hepsi kapatılabilir.
   Söken kod `w.hide()` + `deleteLater()` yapar: olay döngüsü dışındaki ekran görüntüsü betiklerinde eski parçalar kalıyordu.
-- **Dizüstünün içi** (`widgets/laptop3d.py`, Güç sekmesinin en üstü, tercih `dev_inside` / `dev_inside_anim`):
-  scene3d motoruyla şematik iç görünüm — fanlar arka köşelerde, sıcak hava **yanlardan** çıkar (işlemci fanı solda,
-  ekran kartı fanı sağda; soğutucu kanatçıkları yan duvarda), pil arkada ortada. Çip / ısı borusu rengi
-  `heat_color(°C)`; kanatlar, ısı parıltısı ve hava akım çizgileri `overlay`'de (~30 fps, yalnızca sekme görünürken).
-  Veri: Clevo EC (fan dev/dk, görev, °C), yoksa sensör servisi; pil `battery.batteries()` 30 sn'de bir. Arkaya
-  ekran kapağı denendi: sahneyi küçültüp etiketleri sıkıştırdı, kaldırıldı. Ekran görüntüsü yüklenirken işlemci
-  kısa süre ısınır, fanlar otomatik kipte %100'e çıkabilir — takılı kalma değil.
 - **Uygulama güncellemeleri (2026-11-28 kararı):** güncelleme merkezi **tamga** olarak kalır (aile uygulamalarını o
   günceller). mergen'de: Programlar › Güncellemeler = `winget upgrade` listesi (`collect/updates.py`), kurulum görünür
   konsolda winget ile; tamga kuruluysa "tamga'da aç" düğmesi. Kendi sürümü yalnızca elle: "•••" › Güncellemeleri denetle
@@ -666,3 +628,58 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   WUA geçmiş tarihleri UTC'dir. Mağaza güncellemeleri (`9…-` ile başlar) güncelleme hatası sayılmaz.
 - Disk denemesi önbelleksiz + DELETE_ON_CLOSE; işlemci denemesi `hashlib` iş parçacıkları (GIL'i bırakır), 5 sn 97 °C ya da 1 sn 100 °C üstünde durur.
 - Klasör kilidi araması büyük klasörde ~10 sn sürer (arka planda, en çok 4000 dosya).
+- **Köşeler / ölçüler** (`theme.py` `H_CTRL` 32, `H_BIG` 36, `R_CTRL` 16, `R_BIG` 18, `R_CARD` 12, `R_SMALL` 6,
+  `R_BADGE` 9): düğme / çip / arama / giriş / açılır liste tam yuvarlak, kart / menü / döşeme 12, onay kutusu / ipucu 6.
+  **Qt, köşe yarıçapı yüksekliğin yarısını aşarsa hiç yuvarlamaz (kare çizer)** → çip ve giriş sabit yükseklikli, genel
+  QPushButton dolgu ile ~31 px ve köşe `R_CTRL - 1`. Genel QPushButton'a `min-height` verme: uygulama stil sayfasındaki
+  min-height `setFixedSize`'lı küçük düğmeleri (renk örneği, marka rozeti) büyütür. Kod içinde köşe yazma, sabitleri
+  kullan. Onay tiki ve açılır liste oku `theme.glyph_image()` ile önbellekte PNG (stil sayfası yalnızca dosya yolu alır).
+- **Sistem sekmesi** (`pages/system.py`, `collect/sysummary.py`): üstte Özet kutucukları (saf `summary(data, t, live)`;
+  çalışma süresi ve sistem sürücüsü boş alanı `live_values()` ile o an), üreticinin destek sayfası `brands.detect`
+  ile; altında bölüm kutucukları, tıklanınca kart o sıranın altında açılır (`system_expanded`). Düzen 2026-12-06'da
+  (bu oturum dışında) çerçevesiz "Özet / Ayrıntılar" başlıklarına geçti — Genel bakış aynı `SummaryCard`'ı kullanır.
+- **Gezinme** (`nav.py` saf, `window.py`): solda 5 grup (`GROUPS`: Genel bakış · Donanım · İzleme · Sorun çözme ·
+  Bakım), grubun sayfaları içerik üstündeki alt çizgili `SubNav` satırında (tek sayfalı grupta gizli). `w.nav[sayfa]`
+  sekme satırı düğmesi, `w.group_nav[grup]` soldaki düğme; grup son açılan sayfasına döner (`last_sub_<grup>`).
+  Sayfa açmanın tek yolu `w.open_page(sayfa, sekme)` (bulgular, Genel bakış, palet). Yeni sayfa eklerken `GROUPS`'a
+  da koy (smoke her sayfanın tek grupta olduğunu denetler). Açılış sayfası `home`.
+- **Basit / Uzman** (`ui_mode`, varsayılan Uzman; Genel bakış'taki çipler ve "•••" › Görünüm): Basit `SIMPLE_HIDDEN`
+  sayfalarını (Aygıtlar, Sensörler, Görevler, Sağlık, Windows ayarları) gezinmeden çıkarır; paletten açılan gizli
+  sayfa o an sekme satırında görünür.
+- **Komut paleti** (`widgets/palette.py`, Ctrl+K, "•••" menüsünde de): girdiler `nav.entries()` (sayfa + `Page.tab_items()`
+  — TABS'lı sayfalarda kendiliğinden; Windows ayarları `TAB_PREFIX = "tw_sub_"`) + `window.palette_items()` eylemleri.
+  `nav.search` her sözcüğü başlık / alt satır / `KEYWORDS`'te arar (Türkçe İ/ı katlaması); `KEYWORDS` anahtarları
+  "sayfa" ya da "sayfa/sekme" ve gerçek bir sekmeyi göstermeli (smoke denetler). Palet içeriğe göre boylanır.
+- **Genel bakış** (`pages/home.py`): kendisi ölçmez — `cache/checkup.json` (puan + ilk 5 kritik / uyarı bulgu, "Git")
+  ve `cache/system.json` (Özet) okur; "Check-up yap" Teşhis'e gider ve check-up'ı yeniler. Hızlı işlemler `QUICK`
+  tablosu (sayfa, sekme).
+- PowerShell 5.1'de `Get-Content` / `Set-Content` ile kaynak dosyası düzenleme: UTF-8'i ANSI okuyup BOM'la yazar,
+  Türkçe karakterler bozulur. Yamaları Python'la (`encoding="utf-8", newline=""`) yap.
+- **Konsol çekmecesi** (`widgets/console.py`, Ctrl+` ya da Ctrl+J, "•••" ve palette de): içerik ile çekmece arasında
+  `QSplitter` (`w.split`), çekmece ilk açılışta kurulur (`w.console`), yüksekliği `console_height`, geçmiş
+  `console_history`. Komutlar `cli.run()` ile arka plan iş parçacığında; akış komutları satırlarını `cli.emit()` ile
+  verir (iş parçacığına özel `cli._local.stream` / `cancel`; CLI'da stdout). `open <sayfa>` pencerenin kendisinde açar.
+  Görünürlük için `isHidden()` kullan (pencere gizliyken `isVisible()` hep False). Stil sayfasının genel
+  font-family'si `setFont`'u ezer → eş aralıklı yazı tipi `#ConsoleOut` / `#ConsoleIn` / `#MonoBox` kuralında.
+- **CLI karşılıkları** (`nav.CLI`, `nav.cli_for(sayfa, sekme)`): konsol başlığındaki "mergen …" düğmesi ve
+  "Bu sayfanın CLI karşılığını kopyala" (palet). Komut adları `cli.COMMANDS`'ta olmalı (smoke denetler).
+- **Yeni komutlar** (`mergen/cli_it.py`): `inventory` (`collect/inventory.py`; `strip()` kişisel alanları — bilgisayar /
+  kullanıcı adı, seri, UUID, MAC, IP, ürün anahtarı — None yapar; `--out x.csv --append` çok makineyi tek CSV'de
+  toplar, başlık yalnızca boş dosyada), `support-bundle` (yalnızca bir zip yazar, varsayılan İndirilenler; check-up
+  önbellekten, yoksa hızlı tur; metinlerde kullanıcı / bilgisayar adı ve profil yolu `<…>` ile maskelenir), `watch`
+  (JSON satırları; `run()` None dönerse metin boş), `mcp-setup`.
+- **MCP** (`mcp.py`): `prompts` yeteneği (`PROMPTS`: checkup, slow_pc, no_internet, something_broken, inventory_report;
+  metinleri yalnızca var olan araç adlarını anar — smoke denetler); yeni araçlar inventory, support_bundle
+  (`WRITES_FILE`: salt okunur değil, yıkıcı da değil). Repo `.mcp.json`'da yol `/` ile (ters bölü JSON'da geçersizdi).
+- **Claude'a MCP olarak ekle** (`mcp_setup.py`, `widgets/mcp_dialog.py`, CLI `mcp-setup desktop|code|all --yes`):
+  Claude Desktop `%APPDATA%\Claude\claude_desktop_config.json` (Store sürümü paket klasöründe) yalnızca
+  `mcpServers.mergen` değişir, önce `.bak-mergen`, bozuk JSON'a dokunulmaz; Claude Code'a `claude mcp add --scope user`
+  (mergen `~/.claude.json`'a yazmaz, yalnızca okur; `claude` PATH'te yoksa komut gösterilir). Komut: kurulu sürümde
+  `mergen-cli.exe --mcp`, kaynakta bu Python + `-m mergen.mcp` + `PYTHONPATH`. Testler sahte `APPDATA` ile; bu
+  makinede gerçek Claude yapılandırmasına henüz yazılmadı.
+- **mergen-cli.exe / PATH** (`packaging/cli_main.py`, spec'te ikinci Analysis + `console=True` EXE, aynı COLLECT):
+  build.ps1 onu `mergen.com` olarak da kopyalar → PATHEXT'te .COM önce geldiği için terminalde `mergen` konsol
+  sürümünü, kısayollar / App Paths pencereli `mergen.exe`'yi açar (devenv.com gibi). Kurulum "Komut satırına ekle"
+  görevi (varsayılan seçili) `{app}`'i HKCU `Path`'e ekler (`ChangesEnvironment=yes`), kaldırmada çıkarır.
+  Donmuş konsol exe'sinde `open` yanındaki `mergen.exe`'yi başlatır. **Henüz derlenmedi** — ilk derlemede `mergen.com
+  version` build.ps1'de denetlenir.

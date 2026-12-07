@@ -4,9 +4,8 @@ bilgisayara giden bağlantı çizgileri (düz = kablo, kesikli = Bluetooth / 2.4
 silüetin bir parçasına tıklayınca sağda ayrıntı + ayarlar açılır (ses düzeyi ve deneme, mikrofon düzeyi, kamera
 önizlemesi, fare / klavye hızı, klavye ışığı, Wi-Fi sinyali, giriş sürümleri, sürücü / üretici yazılımı).
 
-İki görünüm: 3B masa (desk3d/view.py, varsayılan) ve 2B şema (DeskScene); ikisi de aynı picked(tür, veri) sinyalini
-yayar. bediz'in 3B yazıcı durum dosyaları salt okunur eklenir; Windows'un göremediği şeyler "Masaya ekle" ile elle
-eklenir (tercih: desk_items).
+bediz'in 3B yazıcı durum dosyaları salt okunur eklenir; Windows'un göremediği şeyler "Masaya ekle" ile elle eklenir
+(tercih: desk_items); gizlenen cihazlar desk_hidden'da.
 
 Girişlerin gövdenin hangi yanında olduğu Windows'a bildirilmez → yerleşim şematiktir. Veriler arka planda toplanır."""
 import os
@@ -17,13 +16,13 @@ import uuid
 from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QScrollArea,
-                             QSlider, QSplitter, QStackedWidget,
+                             QSlider, QSplitter,
                              QToolTip, QVBoxLayout, QWidget)
 
 from .. import actions, icons
 from ..config import log_error, prefs
 from ..i18n import t
-from ..theme import color, theme
+from ..theme import R_CARD, R_SMALL, color, theme
 from .base import Page
 
 KIND_ICON = {"monitor": "monitor_icon", "camera": "camera", "headset": "headset", "speaker": "speaker",
@@ -79,17 +78,8 @@ def remove_manual_item(ident):
     prefs.set("desk_items", [it for it in prefs.get("desk_items", []) or [] if it.get("id") != ident])
 
 
-def move_manual_item(ident):
-    ident = ident.split(":", 1)[-1]
-    items = [dict(it) for it in prefs.get("desk_items", []) or []]
-    for it in items:
-        if it.get("id") == ident:
-            it["slot"] = int(it.get("slot", 0)) + 1
-    prefs.set("desk_items", items)
-
-
 def device_label(d):
-    """3B sahnedeki ad: Type-C girişe takılı çoklayıcı "USB-C çoklayıcı" (yonga adı "Generic SuperSpeed USB Hub"
+    """Karttaki ad: Type-C girişe takılı çoklayıcı "USB-C çoklayıcı" (yonga adı "Generic SuperSpeed USB Hub"
     gibi bir şey söylemez)."""
     if d.get("kind") == "hub" and (d.get("_port") or {}).get("kind") in ("usb_c", "thunderbolt"):
         return t("desk_hub_typec")
@@ -104,7 +94,7 @@ def duration(minutes):
 
 
 def label_sub(d):
-    """3B sahnede etiketin (ve kartın) ikinci satırı."""
+    """Kartın ikinci satırı (elle eklenen / bediz)."""
     if d.get("manual"):
         return t("desk_manual")
     b = d.get("bediz")
@@ -152,26 +142,10 @@ def open_url(url):
     QDesktopServices.openUrl(QUrl(url))
 
 
-# ---- masa özelleştirme (tercihler): desk_styles {id: biçim}, desk_slots {id: n}, desk_hidden {id: ad},
-#      desk_pc {"form": auto/laptop/tower, "cooling": air/liquid}, desk_show {"labels", "cables", "links"}
+# ---- masa özelleştirme: desk_hidden {id: ad}
 def _pref_dict(key):
     v = prefs.get(key, {}) or {}
     return dict(v) if isinstance(v, dict) else {}
-
-
-def set_style(ident, style):
-    st = _pref_dict("desk_styles")
-    if style:
-        st[ident] = style
-    else:
-        st.pop(ident, None)
-    prefs.set("desk_styles", st)
-
-
-def move_device(ident):
-    sl = _pref_dict("desk_slots")
-    sl[ident] = int(sl.get(ident, 0)) + 1
-    prefs.set("desk_slots", sl)
 
 
 def hide_device(ident, name, hidden=True):
@@ -183,40 +157,11 @@ def hide_device(ident, name, hidden=True):
     prefs.set("desk_hidden", h)
 
 
-def pc_pref():
-    p = _pref_dict("desk_pc")
-    return {"form": p.get("form", "auto"), "cooling": p.get("cooling", "air")}
-
-
-def set_pc_pref(**kw):
-    p = pc_pref()
-    p.update(kw)
-    prefs.set("desk_pc", p)
-
-
-def show_pref():
-    s = _pref_dict("desk_show")
-    return {k: bool(s.get(k, True)) for k in ("labels", "cables", "links")}
-
-
 def compose(raw):
-    """Toplanan veri + elle eklenenler + kullanıcının masa özelleştirmeleri → sahnelerin verisi."""
-    styles, slots, hidden = _pref_dict("desk_styles"), _pref_dict("desk_slots"), _pref_dict("desk_hidden")
+    """Toplanan veri + elle eklenenler − gizlenenler → sahnenin verisi."""
+    hidden = _pref_dict("desk_hidden")
     data = dict(raw)
-    ext = []
-    for d in list(raw.get("external", [])) + manual_items():
-        if d.get("id") in hidden:
-            continue
-        d = dict(d)
-        if d.get("id") in styles:
-            d["style"] = styles[d["id"]]
-        if d.get("id") in slots and not d.get("manual"):
-            d["slot"] = slots[d["id"]]
-        ext.append(d)
-    data["external"] = ext
-    pc, show = pc_pref(), show_pref()
-    data["pc_form"], data["cooling"] = pc["form"], pc["cooling"]
-    data["show_cables"], data["show_links"] = show["cables"], show["links"]
+    data["external"] = [dict(d) for d in list(raw.get("external", [])) + manual_items() if d.get("id") not in hidden]
     return data
 
 
@@ -246,7 +191,7 @@ class BrandBadge(QPushButton):
             f.setPointSizeF(max(6.5, f.pointSizeF() - 1.5))
             self.setFont(f)
             self.setStyleSheet(f"QPushButton {{ background: {b['color']}; color: #ffffff; border: none; "
-                               f"border-radius: 4px; padding: 1px 6px; }} QPushButton:hover {{ border: 1px solid "
+                               f"border-radius: {R_SMALL}px; padding: 1px 7px; }} QPushButton:hover {{ border: 1px solid "
                                f"#ffffff; }}")
         self.setFixedHeight(18)
         self.setFixedWidth(self.sizeHint().width())
@@ -304,7 +249,7 @@ class DeviceCard(QFrame):
         dim = not self.dev.get("connected", True)
         border = color("text2") if self.selected else color("divider")
         self.setStyleSheet(f"DeviceCard {{ background: {color('card')}; border: 1px solid {border}; "
-                           f"border-radius: 10px; }}")
+                           f"border-radius: {R_CARD}px; }}")
         self.ic.setPixmap(icons.icon(KIND_ICON.get(self.dev.get("kind"), "usb"),
                                      color("text3") if dim else color("text"), 24).pixmap(24, 24))
         eff = None
@@ -734,14 +679,6 @@ class DeskPage(Page):
 
         bar = QHBoxLayout()
         bar.setSpacing(10)
-        from ..widgets import Chip
-        self.view_chips = {}
-        for key in ("3d", "2d"):
-            c = Chip(t("desk_view_" + key))
-            c.clicked.connect(lambda _c=False, k=key: self.set_view(k))
-            bar.addWidget(c)
-            self.view_chips[key] = c
-        bar.addSpacing(6)
         self.status = QLabel("")
         self.status.setObjectName("Secondary")
         bar.addWidget(self.status)
@@ -761,16 +698,6 @@ class DeskPage(Page):
         sscroll.setWidgetResizable(True)
         sscroll.setFrameShape(QFrame.Shape.NoFrame)
         sscroll.setWidget(self.scene)
-        from ..desk3d.view import DeskScene3D
-        self.scene3d = DeskScene3D()
-        self.scene3d.label_fn = device_label
-        self.scene3d.sub_fn = label_sub
-        self.scene3d.picked.connect(self.show_detail)
-        self.scene3d.item_menu.connect(self._item_menu)
-        self.scene3d.pc_menu.connect(lambda gpos: self._pc_menu(QMenu(self)).exec(gpos))
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.scene3d)
-        self.stack.addWidget(sscroll)
 
         self.detail = QWidget()
         self.dlay = QVBoxLayout(self.detail)
@@ -784,7 +711,7 @@ class DeskPage(Page):
         dscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self.split = QSplitter(Qt.Orientation.Horizontal)
-        self.split.addWidget(self.stack)
+        self.split.addWidget(sscroll)
         self.split.addWidget(dscroll)
         self.split.setStretchFactor(0, 3)
         self.split.setStretchFactor(1, 1)
@@ -795,7 +722,7 @@ class DeskPage(Page):
         self.note.setObjectName("Secondary")
         self.note.setWordWrap(True)
         self.root.addWidget(self.note)
-        self.set_view(prefs.get("desk_view", "3d"), save=False)
+        self.note.setText(t("desk_schematic"))
         self.timer = QTimer(self)
         self.timer.setInterval(15000)
         self.timer.timeout.connect(self.load)
@@ -803,16 +730,7 @@ class DeskPage(Page):
         self.wifi_timer.setInterval(2000)
         self.wifi_timer.timeout.connect(self._wifi_tick)
         self._clear(t("desk_pick"))
-        theme.bind(self, lambda w: (w.scene.restyle(), w.scene3d.restyle()))
-
-    def set_view(self, key, save=True):
-        key = "2d" if key == "2d" else "3d"
-        for k, c in self.view_chips.items():
-            c.setChecked(k == key)
-        self.stack.setCurrentIndex(0 if key == "3d" else 1)
-        self.note.setText(t("desk_3d_hint") if key == "3d" else t("desk_schematic"))
-        if save:
-            prefs.set("desk_view", key)
+        theme.bind(self, lambda w: w.scene.restyle())
 
     # ---- elle eklenen öğeler
     def _add_menu(self):
@@ -839,45 +757,6 @@ class DeskPage(Page):
         if dev:
             self.show_detail("device", dev)
 
-    def _item_menu(self, dev, gpos):
-        """Sahnedeki bir cihazda sağ tık: 3B biçim, yer değiştir, gizle (elle eklenende kaldır)."""
-        m = QMenu(self)
-        self._style_menu(m, dev)
-        m.addAction(t("desk_move"), lambda: self._move(dev))
-        m.addAction(t("desk_hide"), lambda: self._hide(dev))
-        if dev.get("manual"):
-            m.addAction(t("desk_remove"), lambda: self._remove_item(dev))
-        m.exec(gpos)
-
-    def _style_menu(self, menu, dev):
-        from ..desk3d import models as M
-        kind = dev.get("kind")
-        if kind not in M.STYLES:
-            return
-        sub = menu.addMenu(t("desk_look"))
-        cur = dev.get("style")
-        auto = M.auto_style(kind, dev)
-        a = sub.addAction(t("desk_style_auto", s=t(f"desk_style_{kind}_{auto}")),
-                          lambda: self._set_style(dev, None))
-        a.setCheckable(True)
-        a.setChecked(not cur)
-        sub.addSeparator()
-        for st in M.STYLES[kind]:
-            a = sub.addAction(t(f"desk_style_{kind}_{st}"), lambda s=st: self._set_style(dev, s))
-            a.setCheckable(True)
-            a.setChecked(cur == st)
-
-    def _set_style(self, dev, style):
-        set_style(dev["id"], style)
-        self._refresh_manual()
-
-    def _move(self, dev):
-        if dev.get("manual"):
-            move_manual_item(dev["id"])
-        else:
-            move_device(dev["id"])
-        self._refresh_manual()
-
     def _hide(self, dev):
         hide_device(dev["id"], dev.get("name"))
         if self.current == ("device", dev["id"]):
@@ -885,31 +764,9 @@ class DeskPage(Page):
             self.current = None
         self._refresh_manual()
 
-    def _pc_menu(self, m):
-        """Bilgisayar biçimi (dizüstü / kasa) ve kasada soğutma."""
-        pc = pc_pref()
-        sub = m.addMenu(t("desk_pc_form"))
-        for f in ("auto", "laptop", "tower"):
-            a = sub.addAction(t("desk_pc_" + f), lambda f=f: (set_pc_pref(form=f), self._refresh_manual()))
-            a.setCheckable(True)
-            a.setChecked(pc["form"] == f)
-        sub = m.addMenu(t("desk_cooling"))
-        for c in ("air", "liquid"):
-            a = sub.addAction(t("desk_cooling_" + c), lambda c=c: (set_pc_pref(cooling=c), self._refresh_manual()))
-            a.setCheckable(True)
-            a.setChecked(pc["cooling"] == c)
-        return m
-
     def _desk_menu(self):
-        """Masa menüsü: bilgisayar biçimi, soğutma, etiket / kablo / kablosuz yay, gizlenenler, sıfırla."""
+        """Masa menüsü: gizlenen cihazlar, sıfırla."""
         m = QMenu(self)
-        self._pc_menu(m)
-        m.addSeparator()
-        show = show_pref()
-        for k in ("labels", "cables", "links"):
-            a = m.addAction(t("desk_show_" + k), lambda k=k: self._toggle_show(k))
-            a.setCheckable(True)
-            a.setChecked(show[k])
         hidden = _pref_dict("desk_hidden")
         sub = m.addMenu(t("desk_hidden", n=len(hidden)))
         sub.setEnabled(bool(hidden))
@@ -923,16 +780,8 @@ class DeskPage(Page):
         m.addAction(t("desk_reset"), self._reset_desk)
         m.exec(self.cursor().pos())
 
-    def _toggle_show(self, key):
-        s = show_pref()
-        s[key] = not s[key]
-        prefs.set("desk_show", s)
-        self._refresh_manual()
-
     def _reset_desk(self):
-        for k in ("desk_styles", "desk_slots", "desk_hidden", "desk_pc", "desk_show"):
-            prefs.set(k, {})
-        self.scene3d.reset_view()
+        prefs.set("desk_hidden", {})
         self._refresh_manual()
 
     def _remove_item(self, dev):
@@ -983,13 +832,11 @@ class DeskPage(Page):
         self.raw = data
         data = compose(data)
         self.data = data
-        self.scene3d.show_labels = show_pref()["labels"]
         n = len([d for d in data.get("external", []) if d.get("connected", True) and not d.get("manual")])
         self.status.setText(t("desk_status", n=n))
         self.scene.set_data(data)
-        self.scene3d.set_data(data)
         if self.current:                                    # seçim yenilemeden sonra da kalsın
-            self.scene3d.select(*self.current)
+            self.scene.select(*self.current)
 
     # ---- ayrıntı paneli
     def _stop_live(self):
@@ -1089,7 +936,6 @@ class DeskPage(Page):
         ident = payload.get("id") if kind == "device" else payload.get("designator") if kind == "port" else payload
         self.current = (kind, ident)
         self.scene.select(kind, ident)
-        self.scene3d.select(kind, ident)
         self._clear()
         try:
             {"device": self._d_device, "port": self._d_port, "internal": self._d_internal, "wifi": self._d_wifi,
@@ -1097,46 +943,9 @@ class DeskPage(Page):
         except Exception as e:
             log_error(f"desk detail {kind}: {e!r}")
             self._note(str(e))
-        if kind == "device":
-            self._look_row(payload)
-        elif kind == "screen":
-            self._head("desk_pc_form")
-            self._pc_row()
+        if kind == "device" and not payload.get("manual"):
+            self._buttons([(t("desk_hide"), lambda: self._hide(payload), None)])
         self.dlay.addStretch(1)
-
-    def _look_row(self, dev):
-        """Ayrıntı panelinin sonunda: 3B masadaki biçim seçimi + yer değiştir / gizle."""
-        from PyQt6.QtWidgets import QComboBox
-        from ..desk3d import models as M
-        kind = dev.get("kind")
-        self._head("desk_look")
-        if kind in M.STYLES:
-            cb = QComboBox()
-            auto = M.auto_style(kind, dev)
-            cb.addItem(t("desk_style_auto", s=t(f"desk_style_{kind}_{auto}")), None)
-            for st in M.STYLES[kind]:
-                cb.addItem(t(f"desk_style_{kind}_{st}"), st)
-            cb.setCurrentIndex(max(0, cb.findData(dev.get("style"))) if dev.get("style") else 0)
-            cb.currentIndexChanged.connect(lambda _i: self._set_style(dev, cb.currentData()))
-            self.dlay.addWidget(cb)
-        self._buttons([(t("desk_move"), lambda: self._move(dev), None),
-                       (t("desk_hide"), lambda: self._hide(dev), None)])
-
-    def _pc_row(self):
-        from PyQt6.QtWidgets import QComboBox
-        pc = pc_pref()
-        row = QHBoxLayout()
-        for key, opts, cur in (("form", ("auto", "laptop", "tower"), pc["form"]),
-                               ("cooling", ("air", "liquid"), pc["cooling"])):
-            cb = QComboBox()
-            for o in opts:
-                cb.addItem(t(("desk_pc_" if key == "form" else "desk_cooling_") + o), o)
-            cb.setCurrentIndex(max(0, cb.findData(cur)))
-            cb.currentIndexChanged.connect(lambda _i, k=key, c=cb: (set_pc_pref(**{k: c.currentData()}),
-                                                                    self._refresh_manual()))
-            row.addWidget(cb)
-        row.addStretch(1)
-        self.dlay.addLayout(row)
 
     # ---- dış cihaz
     def _d_device(self, d):
@@ -1249,8 +1058,7 @@ class DeskPage(Page):
         self._badge(" · ".join(x for x in (t("desk_kind_" + d.get("kind", "other")), d.get("printer_model"),
                                            t("desk_manual")) if x))
         self._note(t("desk_manual_note"))
-        self._buttons([(t("desk_move"), lambda: (move_manual_item(d["id"]), self._refresh_manual()), None),
-                       (t("desk_remove"), lambda: self._remove_item(d), None)])
+        self._buttons([(t("desk_remove"), lambda: self._remove_item(d), None)])
 
     def _audio_notes(self, d):
         from ..collect import audio
@@ -1492,7 +1300,6 @@ class DeskPage(Page):
         for c in self.scene.cards:
             hay = " ".join(str(x) for x in (c.dev.get("name"), c.dev.get("kind"), c.dev.get("brand")) if x).casefold()
             c.setVisible(not q or q in hay)
-        self.scene3d.set_filter(q)
 
 
 def collect():

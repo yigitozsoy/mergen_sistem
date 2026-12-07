@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller tanımı. packaging\build.ps1 üzerinden çalıştırın.
-# Çıktı: build\dist\mergen\mergen.exe (yardımcı mergen-helper.exe build.ps1 tarafından helper\ altına kopyalanır).
+# Çıktı: build\dist\mergen\mergen.exe + mergen-cli.exe (konsol; build.ps1 yanına mergen.com kopyalar) (yardımcı mergen-helper.exe build.ps1 tarafından helper\ altına kopyalanır).
 import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -12,7 +12,7 @@ datas = [(os.path.join(ROOT, "mergen", "assets"), os.path.join("mergen", "assets
          (os.path.join(ROOT, "mergen", "winutil", "LICENSE-winutil"), os.path.join("mergen", "winutil"))]
 hiddenimports = ["PyQt6.QtSvg", "PyQt6.QtMultimedia", "PyQt6.QtMultimediaWidgets", "win32timezone", "win32evtlog", "pythoncom", "pywintypes", "win32com.client"]
 # sayfalar ve üretici modülleri tembel içe aktarılır: hepsini pakete al
-for sub in ("pages", "collect", "vendors", "widgets", "winutil", "desk3d"):
+for sub in ("pages", "collect", "vendors", "widgets", "winutil"):
     d = os.path.join(ROOT, "mergen", sub)
     hiddenimports += [f"mergen.{sub}.{f[:-3]}" for f in os.listdir(d) if f.endswith(".py") and f != "__init__.py"]
 
@@ -55,4 +55,32 @@ exe = EXE(
     version=os.path.join(SPECPATH, "version_info.txt"),
     icon=[os.path.join(ROOT, "mergen", "assets", "logo.ico")],
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="mergen")
+# Konsol alt sistemli komut satırı / MCP girişi: aynı _internal klasörünü paylaşır
+b = Analysis(
+    [os.path.join(SPECPATH, "cli_main.py")],
+    pathex=[ROOT],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=EXCLUDES,
+    noarchive=False,
+    optimize=1,
+)
+exe_cli = EXE(
+    PYZ(b.pure),
+    b.scripts,
+    [],
+    exclude_binaries=True,
+    name="mergen-cli",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    version=os.path.join(SPECPATH, "version_info.txt"),
+    icon=[os.path.join(ROOT, "mergen", "assets", "logo.ico")],
+)
+coll = COLLECT(exe, exe_cli, a.binaries, a.datas, b.binaries, b.datas, strip=False, upx=False, name="mergen")

@@ -1,13 +1,14 @@
-"""Ana pencere: çerçevesiz (Windows Snap korunur), üst çubuk, solda dikey sekme çubuğu, sağda sayfalar."""
+"""Ana pencere: çerçevesiz (Windows Snap korunur), üst çubuk, solda grup çubuğu (nav.GROUPS), sağda grubun sayfa
+sekmeleri + sayfalar. Ctrl+K komut paleti her sayfa / alt sekme / eylemde arar."""
 import ctypes
 from ctypes import wintypes
 
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QActionGroup, QCursor, QIcon
-from PyQt6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QScrollArea, QStackedWidget,
-                             QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtGui import QActionGroup, QCursor, QIcon, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
+                             QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from . import __version__
+from . import __version__, nav as navmodel
 from .config import asset, log_error, prefs
 from .i18n import LANGS, t
 from .pages import PAGES
@@ -101,27 +102,67 @@ class MainWindow(QMainWindow):
         nav.setWidget(side)
         self.nav_scroll = nav
         body.addWidget(nav)
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        body.addLayout(right, 1)
+        # grubun sayfaları: ince sekme satırı (sayfanın kendi çiplerinden ayrı görünsün diye alt çizgili)
+        self.subnav = QWidget()
+        self.subnav.setObjectName("SubNavBar")
+        sn = QHBoxLayout(self.subnav)
+        sn.setContentsMargins(26, 10, 26, 0)
+        sn.setSpacing(4)
+        right.addWidget(self.subnav)
         self.stack = QStackedWidget()
-        body.addWidget(self.stack, 1)
+        # içerik + (açılınca) alttaki konsol çekmecesi; çekmece ilk açılışta kurulur
+        self.split = QSplitter(Qt.Orientation.Vertical)
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(6)
+        self.split.addWidget(self.stack)
+        right.addWidget(self.split, 1)
+        self.console = None
 
         # Sayfalar ilk açıldıklarında kurulur (açılış hızlı kalsın)
         self.page_classes = [cls for cls in PAGES if self._available(cls)]
         self.pages = {}
         self.filters = {}
-        self.nav = {}
+        self.nav = {}               # sayfa → sekme satırındaki düğme
+        self.group_nav = {}         # grup → soldaki düğme
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
-        for cls in self.page_classes:
-            b = NavButton(cls.icon, t("page_" + cls.key))
-            b.clicked.connect(lambda _c=False, k=cls.key: self.show_page(k))
+        self.subgroup = QButtonGroup(self)
+        self.subgroup.setExclusive(True)
+        avail = {c.key for c in self.page_classes}
+        for g, icon, pages in navmodel.GROUPS:
+            if not any(p in avail for p in pages):
+                continue
+            b = NavButton(icon, t("group_" + g))
+            b.clicked.connect(lambda _c=False, k=g: self.show_group(k))
             self.group.addButton(b)
             sl.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
-            self.nav[cls.key] = b
+            self.group_nav[g] = b
+            for key in pages:
+                if key not in avail:
+                    continue
+                sb = QPushButton(t("page_" + key))
+                sb.setObjectName("SubNav")
+                sb.setCheckable(True)
+                sb.setCursor(Qt.CursorShape.PointingHandCursor)
+                sb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                sb.clicked.connect(lambda _c=False, k=key: self.show_page(k))
+                self.subgroup.addButton(sb)
+                sn.addWidget(sb)
+                self.nav[key] = sb
+        sn.addStretch(1)
         sl.addStretch(1)
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
+        for ks in ("Ctrl+`", "Ctrl+J"):          # Türkçe klavyede ` zor: Ctrl+J de açar (VS Code gibi)
+            QShortcut(QKeySequence(ks), self, activated=self.toggle_console)
+        self.titlebar.search.setToolTip(t("palette_tip"))
 
         self.current = None
         self._restore_geometry()
-        start = prefs.get("last_page", "system")
+        start = prefs.get("last_page", "home")
         self.show_page(start if start in self.nav else self.page_classes[0].key)
 
     @staticmethod
@@ -142,19 +183,129 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(p)
         return p
 
+    def show_group(self, g):
+        vis = navmodel.visible_pages(g, set(self.nav))
+        if not vis:
+            return
+        last = prefs.get("last_sub_" + g)
+        self.show_page(last if last in vis else vis[0])
+
+    def _sync_subnav(self):
+        g = navmodel.GROUP_OF.get(self.current)
+        vis = navmodel.visible_pages(g, set(self.nav)) if g else []
+        if self.current not in vis:
+            vis = vis + [self.current]                      # Basit görünümde paletten açılan gizli sayfa
+        for key, b in self.nav.items():
+            b.setVisible(key in vis)
+            b.setChecked(key == self.current)
+        self.subnav.setVisible(len(vis) > 1)
+        if g in self.group_nav:
+            self.group_nav[g].setChecked(True)
+
+    def open_page(self, key, tab=None):
+        """Sayfayı (ve varsa alt sekmesini) aç — bulgular, ana sayfa ve palet bunu kullanır."""
+        self.show_page(key)
+        p = self.pages.get(key)
+        if tab and p is not None and hasattr(p, "show_tab"):
+            p.show_tab(tab)
+
+    def set_ui_mode(self, m):
+        prefs.set("ui_mode", "simple" if m == "simple" else "expert")
+        self._sync_subnav()
+
+    def palette_items(self):
+        items = navmodel.entries(self.page_classes)
+        simple = navmodel.mode() == "simple"
+
+        def act(key, icon, title, fn, words=""):
+            items.append({"kind": "action", "key": key, "icon": icon, "title": title, "sub": t("palette_action"),
+                          "words": words, "fn": fn})
+
+        def export():
+            self.open_page("system")
+            self.pages["system"].show_export_menu()
+
+        act("checkup", "shield", t("home_run_checkup"), lambda: self.open_page("doctor", "checkup"), "check-up kontrol")
+        act("export", "copy", t("palette_export"), export, "rapor dışa aktar txt html json report")
+        act("theme", "sun", t("palette_theme"), self.toggle_theme, "tema koyu açık dark light")
+        act("mode", "tune", t("palette_mode_expert" if simple else "palette_mode_simple"),
+            lambda: self.set_ui_mode("expert" if simple else "simple"), "basit uzman görünüm simple expert")
+        act("console", "terminal", t("console_open"), self.toggle_console, "konsol terminal cli komut satırı console")
+        if navmodel.cli_for(self.current, self._current_tab()):
+            act("copy_cli", "copy", t("console_copy_cli"), self.copy_cli, "cli komut kopyala command copy")
+        act("mcp", "bolt", t("mcp_menu"), self.show_mcp_setup, "claude mcp yapay zeka ai asistan ekle")
+        act("updates", "download", t("check_updates"), self.check_updates, "sürüm güncelle version")
+        act("about", "info", t("about"), self.show_about, "hakkında lisans about")
+        return items
+
+    def _current_tab(self):
+        p = self.pages.get(self.current)
+        tab = getattr(p, "current", None) if p is not None and getattr(p, "TABS", None) else None
+        return tab if isinstance(tab, str) else None
+
+    def toggle_console(self):
+        """Ctrl+` / Ctrl+J: alttaki konsol çekmecesini açar / kapatır."""
+        if self.console is None:
+            from .widgets.console import ConsoleDrawer
+            self.console = ConsoleDrawer(self)
+            self.console.hide()
+            self.split.addWidget(self.console)
+            h = max(160, self.split.height())
+            ch = int(prefs.get("console_height") or 260)
+            self.split.setSizes([max(100, h - ch), ch])
+            self.split.splitterMoved.connect(
+                lambda *_: not self.console.isHidden() and prefs.set("console_height", self.split.sizes()[1]))
+        show = self.console.isHidden()
+        self.console.setVisible(show)
+        if not show:
+            p = self.pages.get(self.current)
+            if p is not None:
+                p.setFocus()
+        return self.console
+
+    def copy_cli(self):
+        from PyQt6.QtGui import QGuiApplication
+        cmd = navmodel.cli_for(self.current, self._current_tab())
+        if cmd:
+            QGuiApplication.clipboard().setText(cmd)
+        return cmd
+
+    def show_mcp_setup(self):
+        from .widgets.mcp_dialog import McpDialog
+        self._mcp = McpDialog(self)
+        self._mcp.open()
+        return self._mcp
+
+    def open_palette(self):
+        from .widgets.palette import CommandPalette
+
+        def run(it):
+            if it["kind"] == "action":
+                it["fn"]()
+            else:
+                self.open_page(it["key"], it.get("tab"))
+        self._palette = CommandPalette(self, self.palette_items(), run)
+        self._palette.place()
+        self._palette.show()
+        self._palette.edit.setFocus()
+        return self._palette
+
     def show_page(self, key):
         if key not in self.nav:
             return
         if self.current == key:
-            self.nav[key].setChecked(True)
+            self._sync_subnav()
             return
         old = self.pages.get(self.current)
         if old is not None:
             old.on_hidden()
         p = self.page(key)
         self.current = key
-        self.nav[key].setChecked(True)
-        self.nav_scroll.ensureWidgetVisible(self.nav[key], 0, 8)
+        self._sync_subnav()
+        g = navmodel.GROUP_OF.get(key)
+        if g:
+            prefs.set("last_sub_" + g, key)
+            self.nav_scroll.ensureWidgetVisible(self.group_nav[g], 0, 8)
         self.stack.setCurrentWidget(p)
         tb = self.titlebar
         tb.set_search_hint(p.label())
@@ -208,6 +359,17 @@ class MainWindow(QMainWindow):
             a.setChecked(prefs.get("language", "tr") == code)
             a.setActionGroup(g3)
             a.triggered.connect(lambda _c=False, x=code: self.set_language(x))
+        vm = m.addMenu(t("ui_mode"))
+        g4 = QActionGroup(vm)
+        for md in ("simple", "expert"):
+            a = vm.addAction(t("ui_mode_" + md))
+            a.setCheckable(True)
+            a.setChecked(navmodel.mode() == md)
+            a.setActionGroup(g4)
+            a.triggered.connect(lambda _c=False, x=md: self.set_ui_mode(x))
+        m.addAction(t("palette_open")).triggered.connect(self.open_palette)
+        m.addAction(t("console_open")).triggered.connect(self.toggle_console)
+        m.addAction(t("mcp_menu")).triggered.connect(self.show_mcp_setup)
         m.addSeparator()
         from . import tray
         ctl = tray.controller()

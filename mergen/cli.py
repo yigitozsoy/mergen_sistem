@@ -16,6 +16,7 @@ olarak çıkarılır (--personal ile gösterilir). Hiçbir veri ağa gönderilme
 import json
 import os
 import sys
+import threading
 import time
 
 from . import __version__
@@ -68,7 +69,24 @@ COMMANDS = {
     "version": ("version", "sürüm", "version"),
     "help": ("help", "bu liste", "this list"),
 }
-PAGES = ("system", "doctor", "fix", "network", "programs", "devices", "sensors", "performance", "processes", "device", "tweaks")
+PAGES = ("home", "system", "desk", "device", "devices", "sensors", "performance", "processes", "doctor", "fix", "network",
+         "health", "programs", "cleanup", "tweaks")
+
+# Akış çıktısı (watch): varsayılan stdout; uygulama içi konsol kendi iş parçacığında stream / cancel verir.
+_local = threading.local()
+
+
+def emit(line):
+    fn = getattr(_local, "stream", None)
+    if fn is not None:
+        fn(line)
+    else:
+        print(line, flush=True)
+
+
+def cancel_event():
+    ev = getattr(_local, "cancel", None)
+    return ev if ev is not None else threading.Event()
 
 
 # ------------------------------------------------------------------------------------------------ yardımcılar
@@ -616,8 +634,8 @@ def _open(args, as_json):
     if send_page(page):
         return _L("mergen öne getirildi.", "mergen brought to front.")
     import subprocess
-    if getattr(sys, "frozen", False):
-        cmd = [sys.executable]
+    if getattr(sys, "frozen", False):        # mergen-cli.exe / mergen.com → yanındaki pencereli mergen.exe
+        cmd = [os.path.join(os.path.dirname(sys.executable), "mergen.exe")]
     else:
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")]
     if page:
@@ -637,13 +655,17 @@ from . import cli_fix as _fix  # noqa: E402  (sorun çözme: fix, backup, access
 
 from . import cli_net as _net  # noqa: E402  (ağ: net status, routers, history …)
 
+from . import cli_it as _it  # noqa: E402  (envanter, destek paketi, watch, mcp-setup)
+
 HANDLERS.update(_doc.HANDLERS)
 HANDLERS.update(_net.HANDLERS)
 HANDLERS.update(_fix.HANDLERS)
+HANDLERS.update(_it.HANDLERS)
 _tail = {k: COMMANDS.pop(k) for k in ("open", "version", "help")}
 COMMANDS.update(_doc.COMMANDS)
 COMMANDS.update(_net.COMMANDS)
 COMMANDS.update(_fix.COMMANDS)
+COMMANDS.update(_it.COMMANDS)
 COMMANDS.update(_tail)
 
 
@@ -683,6 +705,8 @@ def run(argv):
         from .config import log_error
         log_error("cli: " + " ".join(argv) + "\n" + traceback.format_exc())
         return 1, f"{type(e).__name__}: {e}"
+    if out is None:                 # akış komutları (watch) çıktısını kendisi bastı
+        return 0, ""
     if as_json:
         return 0, json.dumps(out, ensure_ascii=False, indent=1, default=str)
     return 0, out

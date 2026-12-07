@@ -37,6 +37,12 @@ class Page(QWidget):
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.root.addWidget(hint, 1)
 
+    @classmethod
+    def tab_items(cls):
+        """Alt sekmeler [(anahtar, ad)] — komut paleti için. TABS'lı sayfalar (Programlar gibi) kendiliğinden."""
+        pre = getattr(cls, "TAB_PREFIX", "sub_")
+        return [(c.key, t(pre + c.key)) for c in getattr(cls, "TABS", None) or []]
+
     def label(self):
         return t("page_" + self.key)
 

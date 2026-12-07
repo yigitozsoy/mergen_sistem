@@ -1,5 +1,4 @@
-"""Sekme 6 — Cihaz: en üstte dizüstünün içi (3B, canlı: fanlar, hava akımı, CPU / GPU sıcaklığı, pil —
-widgets/laptop3d.py), Windows güç planı / güç modu / parlaklık (her bilgisayarda) + üretici modülü (yalnızca desteklenen
+"""Sekme — Güç: Windows güç planı / güç modu / parlaklık (her bilgisayarda) + üretici modülü (yalnızca desteklenen
 donanımda; şu an Clevo: güç modu, klavye ışığı, fan kipi).
 
 Okumalar arka plan iş parçacığında, sekme görünürken 2 sn'de bir. Windows ayarı değiştiren her işlem onay ister
@@ -14,7 +13,6 @@ from PyQt6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel
 from .. import actions
 from ..collect import power
 from ..config import log_error, prefs
-from ..theme import theme
 from ..i18n import t
 from .base import Page
 
@@ -22,7 +20,7 @@ POLL_MS = 2000
 
 
 class _Bridge(QObject):
-    done = pyqtSignal(object, object, object)    # power verisi, üretici verisi (ya da hata metni), pil listesi
+    done = pyqtSignal(object, object)    # power verisi, üretici verisi (ya da hata metni)
 
 
 def _card(title):
@@ -112,93 +110,14 @@ class DevicePage(Page):
         scroll.setWidget(inner)
         self.root.addWidget(scroll, 1)
 
-        self._bat = None
-        self._bat_t = 0.0
         self._ddc, self._ddc_t = None, 0.0     # harici ekranlar (DDC/CI), 15 sn'de bir
         self.ddc_rows = {}
-        self._sens = None
-        if prefs.get("dev_inside", True):
-            lay.addWidget(self._build_inside())
-        else:
-            self.inside = None
         if self.vendor is not None:
             lay.addWidget(self._build_vendor())
         lay.addWidget(self._build_power())
         from ..widgets.rules_ui import RulesCard
         lay.addWidget(RulesCard(_card, self.vendor))
         lay.addStretch(1)
-
-    # ---- dizüstünün içi (3B)
-    def _build_inside(self):
-        from ..widgets.laptop3d import LaptopInterior
-        f, v, head, _ = _card(t("l3_title"))
-        self.inside = LaptopInterior()
-        self.inside.setMinimumHeight(430)
-        self.inside.animate = bool(prefs.get("dev_inside_anim", True))
-        btn = QPushButton()
-        btn.setObjectName("Pill")
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        def sync():
-            btn.setText(t("l3_anim_on") if self.inside.animate else t("l3_anim_off"))
-
-        def toggle():
-            on = not self.inside.animate
-            prefs.set("dev_inside_anim", on)
-            self.inside.set_animate(on)
-            sync()
-        btn.clicked.connect(toggle)
-        sync()
-        head.addWidget(btn)
-        v.addWidget(self.inside)
-        hint = QLabel(t("l3_hint"))
-        hint.setObjectName("Secondary")
-        hint.setWordWrap(True)
-        v.addWidget(hint)
-        theme.bind(self.inside, lambda w: w.restyle())
-        return f
-
-    def _inside_data(self, vd):
-        """3B görünümün verisi: Clevo EC (sıcaklık, fan), yoksa sensör servisi; pil; işlemci / GPU yükü."""
-        d = {"cpu": {}, "gpu": {}, "fans": [], "battery": None}
-        if isinstance(vd, dict):
-            for fan in vd.get("fans") or []:
-                d["fans"].append(fan)
-                if fan.get("name") in ("cpu", "gpu") and fan.get("temp"):
-                    d[fan["name"]]["temp"] = fan["temp"]
-        elif self._sens is not None and self._sens.last:
-            from ..sensor_service import pick
-            msg = self._sens.last
-            pk = pick(msg)
-            vals = {s["id"]: s.get("value") for h in msg.get("hardware", []) for s in h.get("sensors", [])}
-            for sid, lab in pk.get("temp", []):
-                k = "cpu" if (lab == "CPU" or "/cpu/" in sid) else "gpu"
-                if vals.get(sid) is not None and not d[k].get("temp"):
-                    d[k]["temp"] = vals.get(sid)
-            for i, (sid, _lab) in enumerate(pk.get("fan", [])[:2]):
-                d["fans"].append({"name": ("cpu", "gpu")[i], "rpm": vals.get(sid) or 0, "duty": 50})
-        try:
-            import psutil
-            d["cpu"]["load"] = psutil.cpu_percent(None)
-        except Exception:
-            pass
-        try:
-            from ..monitor import monitor
-            last = monitor().last
-            if last and last.get("gpus"):
-                d["gpu"]["load"] = max(g.get("util") or 0 for g in last["gpus"])
-        except Exception:
-            pass
-        bats = self._bat or []
-        if bats:
-            b = dict(bats[0])
-            st = (self._power or {}).get("status") or {}
-            if b.get("percent") is None and st.get("battery") is not None:
-                b["percent"] = st["battery"]
-            if b.get("ac") is None:
-                b["ac"] = st.get("ac")
-            d["battery"] = b
-        return d
 
     # ---- üretici kartı (salt okunur)
     def _build_vendor(self):
@@ -566,22 +485,12 @@ class DevicePage(Page):
     # ---- görünürlük / yenileme
     def on_shown(self):
         self._visible = True
-        if self.inside is not None:
-            if self.vendor is None:                 # üretici EC'si yoksa sıcaklık / fan sensör servisinden
-                from .. import sensor_service
-                self._sens = sensor_service.service()
-                self._sens.want("power", True)
-            self.inside.start()
         self.refresh()
         self.timer.start()
 
     def on_hidden(self):
         self._visible = False
         self.timer.stop()
-        if self.inside is not None:
-            self.inside.stop()
-        if self._sens is not None:
-            self._sens.want("power", False)
 
     def refresh(self):
         if self._busy:
@@ -590,15 +499,7 @@ class DevicePage(Page):
         threading.Thread(target=self._work, daemon=True, name="mergen-device").start()
 
     def _work(self):
-        pw = vd = bats = None
-        if self.inside is not None and time.time() - self._bat_t > 30:      # pil WMI'si yavaş: 30 sn'de bir
-            try:
-                from ..collect import battery, wmi
-                with wmi.com_thread():
-                    bats = battery.batteries()
-            except Exception as e:
-                log_error(f"battery: {e!r}")
-                bats = []
+        pw = vd = None
         try:
             pw = power.collect()
         except Exception as e:
@@ -619,18 +520,14 @@ class DevicePage(Page):
             except Exception as e:
                 log_error(f"vendor read: {e!r}")
                 vd = str(e)
-        self.bridge.done.emit(pw, vd, bats)
+        self.bridge.done.emit(pw, vd)
 
-    def _on_data(self, pw, vd, bats=None):
+    def _on_data(self, pw, vd):
         self._busy = False
-        if bats is not None:
-            self._bat, self._bat_t = bats, time.time()
         if pw is not None:
             self._apply_power(pw)
         if self.vendor is not None:
             self._apply_vendor(vd)
-        if self.inside is not None:
-            self.inside.set_data(self._inside_data(vd))
 
     def _apply_vendor(self, d):
         if not isinstance(d, dict):

@@ -31,7 +31,7 @@ DEFAULTS = {
     # mergen
     "window_geometry": None,
     "window_maximized": False,
-    "last_page": "system",
+    "last_page": "home",
 }
 
 
