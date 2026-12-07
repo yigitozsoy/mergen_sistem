@@ -350,6 +350,30 @@ def upnp_read(url, service, action):
     return {k: clean(v) for k, v in re.findall(r"<(New\w+)>([^<]*)</New", r["text"])}
 
 
+def upnp_mappings(url, service, limit=64):
+    """Router'ın UPnP ile açtığı kapı yönlendirmeleri (GetGenericPortMappingEntry, yalnızca okuma; sıra sonu 713 hatası)
+    → [{"external", "protocol", "internal", "client", "enabled", "desc", "remote", "lease"}]."""
+    out = []
+    for i in range(limit):
+        body = ('<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+                's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+                f'<u:GetGenericPortMappingEntry xmlns:u="{service}"><NewPortMappingIndex>{i}</NewPortMappingIndex>'
+                '</u:GetGenericPortMappingEntry></s:Body></s:Envelope>')
+        r = http(url, 3, 20_000, "POST", body.encode(), {"Content-Type": 'text/xml; charset="utf-8"',
+                                                         "SOAPAction": f'"{service}#GetGenericPortMappingEntry"'})
+        if not r or r["status"] != 200:
+            break
+        v = {k: clean(x) for k, x in re.findall(r"<(New\w+)>([^<]*)</New", r["text"])}
+        try:
+            out.append({"external": int(v.get("NewExternalPort") or 0), "protocol": (v.get("NewProtocol") or "").upper(),
+                        "internal": int(v.get("NewInternalPort") or 0), "client": v.get("NewInternalClient") or "",
+                        "enabled": v.get("NewEnabled", "1") in ("1", "true"), "desc": v.get("NewPortMappingDescription") or "",
+                        "remote": v.get("NewRemoteHost") or "", "lease": int(v.get("NewLeaseDuration") or 0)})
+        except ValueError:
+            continue
+    return out
+
+
 def open_ports(ip, ports, timeout=0.6):
     with cf.ThreadPoolExecutor(len(ports)) as ex:
         return [p for p, ms in zip(ports, ex.map(lambda p: tcp(ip, p, timeout), ports)) if ms is not None]

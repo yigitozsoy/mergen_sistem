@@ -211,7 +211,6 @@ class StatusTab(Worker):
         sc.setFrameShape(QFrame.Shape.NoFrame)
         sc.setWidget(inner)
         v.addWidget(sc, 1)
-        self._b.speed.connect(self._speed_done)
         self._b.pubip.connect(self._pub_done)
         self._b.fixed.connect(self._fixed)
 
@@ -406,32 +405,8 @@ class StatusTab(Worker):
 
     # ---- hız / dış IP
     def speed(self):
-        if not actions.confirm(self, t("net_speed"), t("net_speed_confirm"), t("net_speed_start"), destructive=False):
-            return
-        self._busy(True)
-
-        def run():
-            from ..collect import netdiag, netinfo
-            r = netdiag.speed_test(progress=lambda k, v: self._b.progress.emit(t("net_speed_" + k, v=f"{v:.0f}")))
-            cur, _rows = netinfo.wifi_now()
-            prim = netinfo.primary(netinfo.adapters())
-            return r, netdiag.speed_notes(r, self.page.routers or (), cur if prim and prim["wifi"] else None)
-        self.background(run, self._b.speed)
-
-    def _speed_done(self, res):
-        from ..collect.netdiag import ms
-        self._busy(False)
-        self.set_status("")
-        r, notes = res
-        if not r["down"] and not r["up"]:
-            self._extra("speed", t("net_speed_fail"))
-            return
-
-        def f(v, fn):
-            return fn(v) if v is not None else "—"
-        text = t("net_speed_res", down=f(r["down"], V.num), up=f(r["up"], V.num), idle=f(r["idle_ms"], ms),
-                 dms=f(r["down_ms"], ms), ums=f(r["up_ms"], ms))
-        self._extra("speed", "\n".join([text] + notes))
+        self.page.show_tab("nettest")
+        self.page.tab("nettest").start("speed")
 
     def public_ip(self):
         if not actions.confirm(self, t("net_pubip"), t("net_pub_confirm"), t("net_pub_ask"), destructive=False):
@@ -734,13 +709,444 @@ class HistoryTab(SubTab):
                               outs=sum(r["kind"] == "out" for r in rows)))
 
 
+# ================================================================================================ testler
+class _TestBridge(QObject):
+    result = pyqtSignal(str, object)
+    progress = pyqtSignal(str, str)
+
+
+class TestsTab(QWidget):
+    """Hız, kararlılık, DNS hızı, site erişimi, rota + MTU, IPv6 — her biri kendi kartında, yalnızca düğmeyle çalışır."""
+    key = "nettest"
+    ICONS = {"speed": "bolt", "stability": "show_chart", "dns": "view_list", "sites": "globe", "route": "network",
+             "ipv6": "plug"}
+
+    def __init__(self, page):
+        super().__init__()
+        from ..collect import nettests
+        self.page = page
+        self.loaded = False
+        self.running = None
+        self.queue = []
+        self.cards = {}
+        self._b = _TestBridge()
+        self._b.result.connect(self._result)
+        self._b.progress.connect(self._progress)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(10)
+        bar = QHBoxLayout()
+        self.status = QLabel(t("nt_intro"))
+        self.status.setObjectName("Secondary")
+        self.status.setWordWrap(True)
+        bar.addWidget(self.status, 1)
+        self.b_all = _pill(t("nt_run_all"), self.run_all)
+        bar.addWidget(self.b_all)
+        v.addLayout(bar)
+        inner = QWidget()
+        self.lay = QVBoxLayout(inner)
+        self.lay.setContentsMargins(0, 0, 6, 12)
+        self.lay.setSpacing(10)
+        for k in nettests.KINDS:
+            self.cards[k] = self._make_card(k)
+            self.lay.addWidget(self.cards[k]["frame"])
+        self.lay.addStretch(1)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setWidget(inner)
+        v.addWidget(sc, 1)
+
+    def _make_card(self, k):
+        from ..widgets import IconLabel
+        c = StatusTab._card()
+        lay = c.layout()
+        h = QHBoxLayout()
+        h.setSpacing(8)
+        h.addWidget(IconLabel(self.ICONS[k], 20, "text2"))
+        h.addWidget(StatusTab._label(t("nt_" + k), "CardTitle"), 1)
+        when = StatusTab._label("", "Secondary")
+        h.addWidget(when)
+        run = _pill(t("nt_run"), lambda k=k: self.start(k))
+        h.addWidget(run)
+        lay.addLayout(h)
+        lay.addWidget(StatusTab._label(t("nt_" + k + "_desc"), "Secondary"))
+        body = QVBoxLayout()
+        body.setSpacing(6)
+        body.setContentsMargins(0, 6, 0, 0)
+        lay.addLayout(body)
+        return {"frame": c, "when": when, "run": run, "body": body}
+
+    # ---- yaşam döngüsü
+    def ensure_loaded(self):
+        if self.loaded:
+            return
+        self.loaded = True
+        from ..collect import nettests
+        for k, x in nettests.last().items():
+            if k in self.cards and isinstance(x, dict) and "result" in x:
+                self._render(k, x["result"], x.get("time"))
+
+    def set_filter(self, text):
+        q = (text or "").casefold()
+        for k, c in self.cards.items():
+            c["frame"].setVisible(not q or q in t("nt_" + k).casefold() or q in t("nt_" + k + "_desc").casefold())
+
+    # ---- çalıştırma
+    def start(self, k, confirmed=False):
+        if self.running:
+            if k not in self.queue and k != self.running:
+                self.queue.append(k)
+            return False
+        if k == "speed" and not confirmed and not actions.confirm(self, t("net_speed"), t("net_speed_confirm"),
+                                                                  t("net_speed_start"), destructive=False):
+            self._next()
+            return False
+        self.running = k
+        self._busy(True)
+        c = self.cards[k]
+        self._clear(c["body"])
+        c["when"].setText(t("nt_running"))
+        b = self._b
+
+        def work():
+            from ..collect import nettests, wmi
+            try:
+                with wmi.com_thread():
+                    r = nettests.run(k, lambda *a: b.progress.emit(k, self._ptext(k, a)))
+            except Exception as e:  # noqa: BLE001
+                log_error(f"nettest {k}: {e!r}")
+                r = {"error": str(e)}
+            try:
+                b.result.emit(k, r)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, daemon=True, name="mergen-nettest-" + k).start()
+        return True
+
+    @staticmethod
+    def _ptext(k, a):
+        if k == "speed" and len(a) == 2:           # hız: ("down" | "up", Mb/s)
+            return t("net_speed_" + a[0], v=f"{a[1]:.0f}")
+        return str(a[0]) if a else ""
+
+    def run_all(self):
+        from ..collect import nettests
+        if self.running:
+            return
+        if not actions.confirm(self, t("nt_run_all"), t("nt_run_all_q"), t("nt_run_all"), destructive=False):
+            return
+        self.queue = [k for k in nettests.KINDS if k != "speed"] + ["speed"]
+        first = self.queue.pop(0)
+        self._all = True
+        self.start(first)
+
+    def _next(self):
+        if self.queue:
+            k = self.queue.pop(0)
+            self.start(k, confirmed=getattr(self, "_all", False))
+        else:
+            self._all = False
+
+    def _busy(self, on):
+        for c in self.cards.values():
+            c["run"].setEnabled(not on)
+        self.b_all.setEnabled(not on)
+
+    def _progress(self, k, text):
+        if k in self.cards and text:
+            self.cards[k]["when"].setText(text)
+
+    def _result(self, k, r):
+        import time as _time
+        self.running = None
+        self._busy(False)
+        if "error" in r:
+            self.cards[k]["when"].setText(t("load_failed", msg=r["error"]))
+        else:
+            self._render(k, r, _time.time())
+        self._next()
+
+    # ---- görünüm
+    @staticmethod
+    def _clear(lay):
+        while lay.count():
+            it = lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+            elif it.layout() is not None:
+                TestsTab._clear(it.layout())
+
+    def _render(self, k, r, when):
+        from PyQt6.QtWidgets import QGridLayout
+        from ..collect import nettests
+        c = self.cards[k]
+        c["when"].setText(ftime_ago(when))
+        body = c["body"]
+        self._clear(body)
+        v = nettests.view(k, r)
+        if v["metrics"]:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for name, val in v["metrics"]:
+                tile = QFrame()
+                tile.setObjectName("SumTile")
+                tile.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+                tl = QVBoxLayout(tile)
+                tl.setContentsMargins(14, 8, 14, 8)
+                tl.setSpacing(0)
+                cap = QLabel(name)
+                cap.setObjectName("Secondary")
+                val_l = QLabel(val)
+                val_l.setObjectName("SumValue")
+                tl.addWidget(cap)
+                tl.addWidget(val_l)
+                row.addWidget(tile)
+            row.addStretch(1)
+            w = QWidget()
+            w.setLayout(row)
+            row.setContentsMargins(0, 0, 0, 0)
+            body.addWidget(w)
+        if v["rows"]:
+            g = QWidget()
+            grid = QGridLayout(g)
+            grid.setContentsMargins(0, 2, 0, 2)
+            grid.setHorizontalSpacing(14)
+            grid.setVerticalSpacing(3)
+            for i, (name, val, note, ok) in enumerate(v["rows"]):
+                mark = QLabel("✓" if ok else "✕")
+                mark.setObjectName("Secondary" if ok else "RowValue")
+                grid.addWidget(mark, i, 0)
+                grid.addWidget(QLabel(name), i, 1)
+                vl = QLabel(val)
+                vl.setObjectName("RowValue")
+                grid.addWidget(vl, i, 2)
+                nl = QLabel(note)
+                nl.setObjectName("Secondary")
+                grid.addWidget(nl, i, 3)
+            grid.setColumnStretch(4, 1)
+            body.addWidget(g)
+        notes = list(v["notes"])
+        if k == "speed":
+            hist = nettests.speed_history()[:-1][-5:]
+            if hist:
+                notes.append(t("nt_speed_hist") + "  " + " · ".join(
+                    f"{nettests._mbps(x['down'])} / {nettests._mbps(x['up'])}" for x in reversed(hist)))
+        if notes:
+            body.addWidget(StatusTab._label("\n".join(notes), None))
+        if v.get("suggest_dns"):
+            name = v["suggest_dns"]
+            body.addWidget(_pill(t("nt_use_dns", name=name.replace("_", " ")), lambda: self.page.go_dns(name)),
+                           0, Qt.AlignmentFlag.AlignLeft)
+
+
+def ftime_ago(ts):
+    if not ts:
+        return ""
+    import time as _time
+    d = max(0, int(_time.time() - ts))
+    if d < 60:
+        return t("nt_just_now")
+    if d < 3600:
+        return t("nt_min_ago", n=d // 60)
+    return ftime(_time.strftime("%Y-%m-%dT%H:%M:%S", _time.localtime(ts)))
+
+
 # ================================================================================================ sayfa
+# ================================================================================================ güvenlik
+class NetSecTab(Worker):
+    """Ağ / IP güvenliği: açık kapılar (UPnP), bu bilgisayar, Wi-Fi, DNS, modem; isteğe bağlı kara liste (onaylı)."""
+    key = "netsec"
+    ICONS = {"exposed": "globe", "pc": "computer", "wifi": "wifi", "dns": "view_list", "router": "network",
+             "blacklist": "shield"}
+    ACTION_URI = {"firewall": "windowsdefender://network", "net_profile": "ms-settings:network-wifi",
+                  "set_rdp": "ms-settings:remotedesktop", "settings_proxy": "ms-settings:network-proxy"}
+    ACTION_GO = {"features": ("tweaks", "fixes"), "dns": ("tweaks", "dns"), "scan": ("doctor", "security"),
+                 "programs": ("programs", "programs")}
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.data = None
+        self.topics = []
+        self.filter = ""
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(10)
+        intro = StatusTab._label(t("ns_intro"), "Secondary")
+        v.addWidget(intro)
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        self.status = QLabel("")
+        self.status.setObjectName("Secondary")
+        bar.addWidget(self.status, 1)
+        self.b_bl = _pill(t("ns_blacklist"), self.check_blacklist)
+        self.b_run = _pill(t("ns_rescan"), self.load)
+        bar.addWidget(self.b_bl)
+        bar.addWidget(self.b_run)
+        v.addLayout(bar)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(0, 0, 6, 12)
+        self.box = QVBoxLayout()
+        self.box.setSpacing(8)
+        lay.addLayout(self.box)
+        lay.addStretch(1)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setWidget(inner)
+        v.addWidget(sc, 1)
+        self._b.pubip.connect(self._bl_done)
+
+    def collect(self):
+        from ..collect import netsec
+        d = netsec.gather(self._b.progress.emit)
+        if self.data and self.data.get("blacklist"):
+            d["blacklist"] = self.data["blacklist"]        # yeniden taramada onaylı sonuç kalsın
+        return d
+
+    def load(self):
+        self.b_run.setEnabled(False)
+        super().load()
+
+    def _failed(self, msg):
+        self.b_run.setEnabled(True)
+        super()._failed(msg)
+
+    def show_result(self, d):
+        import time
+        from ..collect import netsec
+        self.b_run.setEnabled(True)
+        self.data = d
+        self.topics = netsec.verdict(d)
+        n = netsec.counts(self.topics)
+        self.set_status(time.strftime("%H:%M:%S", time.localtime(d["time"])) + " · " +
+                        (t("fx_sum", **n) if n["crit"] or n["warn"] else t("ns_all_ok")))
+        self.page.set_badge(self.key, n["crit"] + n["warn"])
+        self.rebuild()
+
+    def set_filter(self, text):
+        self.filter = (text or "").casefold()
+        if self.data is not None:
+            self.rebuild()
+
+    def rebuild(self):
+        while self.box.count():
+            w = self.box.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        order = {"crit": 0, "warn": 1, "info": 2, "ok": 3}
+        for x in sorted(self.topics, key=lambda x: order[x["sev"]]):
+            hay = (x["title"] + " ".join(f["title"] + f["why"] for f in x["findings"])).casefold()
+            if self.filter in hay:
+                self.box.addWidget(self._topic(x))
+        listen = (self.data or {}).get("listen") or []
+        if listen and (not self.filter or "port" in self.filter or "kapı" in self.filter):
+            self.box.addWidget(self._listen_card(listen))
+
+    def _topic(self, x):
+        c = StatusTab._card()
+        lay = c.layout()
+        h = QHBoxLayout()
+        h.setSpacing(10)
+        ic = QLabel()
+        ic.setPixmap(icons.pixmap(self.ICONS.get(x["key"], "info"), color("text2"), 18))
+        h.addWidget(ic)
+        h.addWidget(StatusTab._label(x["title"], "GroupTitle"), 1)
+        b = QLabel(t("dr_sev_" + x["sev"]))
+        b.setObjectName("Badge" if x["sev"] in ("crit", "warn") else "Secondary")
+        h.addWidget(b)
+        lay.addLayout(h)
+        for f in x["findings"]:
+            lay.addSpacing(6)
+            r = QHBoxLayout()
+            r.setSpacing(8)
+            mark = {"crit": "✕ ", "warn": "! ", "info": "", "ok": "✓ "}[f["sev"]]
+            r.addWidget(StatusTab._label(mark + f["title"], None), 1)
+            if f["action"] and f["sev"] != "ok":
+                r.addWidget(_pill(t("ns_open_router") if f["action"] == "router_web" else t("fx_go"),
+                                  lambda a=f["action"]: self.act(a)))
+            lay.addLayout(r)
+            for txt in (f["why"], f["fix"]):
+                if txt:
+                    lay.addWidget(StatusTab._label(txt, "Secondary"))
+        return c
+
+    def _listen_card(self, rows):
+        from PyQt6.QtWidgets import QGridLayout
+        from ..collect.netsec import RISKY
+        c = StatusTab._card()
+        lay = c.layout()
+        h = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(icons.pixmap("plug", color("text2"), 18))
+        h.addWidget(ic)
+        h.addWidget(StatusTab._label(t("ns_listen", n=len(rows)), "GroupTitle"), 1)
+        lay.addLayout(h)
+        lay.addWidget(StatusTab._label(t("ns_listen_note"), "Secondary"))
+        g = QGridLayout()
+        g.setHorizontalSpacing(18)
+        g.setVerticalSpacing(2)
+        for i, x in enumerate(rows):
+            for j, val in enumerate((str(x["port"]), x["name"] or "?", RISKY.get(x["port"], ""))):
+                g.addWidget(StatusTab._label(val, "Secondary" if j == 2 else None), i, j)
+        g.setColumnStretch(3, 1)
+        lay.addLayout(g)
+        return c
+
+    def act(self, a):
+        if a == "router_web":
+            d = self.data or {}
+            gw, web = d.get("gateway"), d.get("web") or {}
+            if gw:
+                actions.open_url(f"https://{gw}/" if web.get("https") and not web.get("http") else f"http://{gw}/")
+        elif a in self.ACTION_URI:
+            actions.open_url(self.ACTION_URI[a])
+        elif a in self.ACTION_GO:
+            page, tab = self.ACTION_GO[a]
+            win = self.window()
+            if hasattr(win, "open_page"):
+                win.open_page(page, tab)
+
+    # ---- kara liste (onaylı: dış IP cloudflare.com'dan öğrenilir, tersine çevrilip listelerin DNS'ine sorulur)
+    def check_blacklist(self):
+        if not actions.confirm(self, t("ns_blacklist"), t("ns_blacklist_q"), t("ns_blacklist_go"), destructive=False):
+            return
+        self.b_bl.setEnabled(False)
+        self.set_status(t("ns_blacklist_running"))
+
+        def fn():
+            from ..collect import netsec
+            return netsec.blacklist()
+        self.background(fn, self._b.pubip)
+
+    def _bl_done(self, bl):
+        self.b_bl.setEnabled(True)
+        if self.data is None:
+            return
+        self.data["blacklist"] = bl
+        self.show_result(self.data)
+
+
 class NetworkPage(ProgramsPage):
     key = "network"
     icon = "wifi"
-    TABS = [StatusTab, InfoTab, RouterTab, NearTab, DevicesTab, HistoryTab]
+    TABS = [StatusTab, TestsTab, NetSecTab, InfoTab, RouterTab, NearTab, DevicesTab, HistoryTab]
     PREF_TAB = "network_tab"
     routers = None
 
     def scan_folder(self, path):
         pass
+
+    def go_dns(self, name):
+        """Testler › DNS önerisi: Windows ayarları › DNS sekmesini açar (seçim ve onay orada)."""
+        win = self.window()
+        if hasattr(win, "open_page"):
+            win.open_page("tweaks", "dns")
+            p = win.pages.get("tweaks")
+            tab = p.tab("dns") if p is not None and hasattr(p, "tab") else None
+            if tab is not None and hasattr(tab, "preselect"):
+                tab.preselect(name)

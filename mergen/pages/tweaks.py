@@ -902,6 +902,7 @@ class DnsTab(SubTab):
             self.provider.addItem(t("tw_dns_dhcp"), "DHCP")
             for k, d in provs.items():
                 self.provider.addItem(f"{k.replace('_', ' ')}  ({d.get('Primary')})", k)
+        self.preselect(getattr(self, "_want", None))
         self.tree.clear()
         for a in ads:
             it = QTreeWidgetItem([a["name"], ", ".join(a["dns"]) or "—",
@@ -910,6 +911,15 @@ class DnsTab(SubTab):
             it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(0, Qt.CheckState.Checked)
             self.tree.addTopLevelItem(it)
+
+    def preselect(self, name):
+        """İnternet › Testler'in önerdiği sağlayıcıyı seçili getirir (uygulamaz; Uygula + onay yine kullanıcıda)."""
+        self._want = name
+        if name and hasattr(self, "provider"):
+            i = self.provider.findData(name)
+            if i >= 0:
+                self.provider.setCurrentIndex(i)
+                self._want = None
 
     def apply(self):
         from ..winutil import actions

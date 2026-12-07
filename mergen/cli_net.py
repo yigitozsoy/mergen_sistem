@@ -24,10 +24,12 @@ def _text(rows, personal):
 
 def net(args, as_json):
     c = _cli()
-    o, rest = c._opts(args, flags=("yes", "scan", "personal"), values=("days",))
+    o, rest = c._opts(args, flags=("yes", "scan", "personal", "blacklist"), values=("days",))
     sub = (rest[0] if rest else "status").lower()
     fn = SUB.get(sub)
-    if fn is None or len(rest) > 1:
+    if sub == "test":
+        o["kinds"] = rest[1:]
+    elif fn is None or len(rest) > 1:
         raise c._Fail("net " + " | ".join(SUB), 2)
     from .collect import wmi
     with wmi.com_thread():
@@ -166,10 +168,51 @@ def public_ip(o, as_json):
     return r if as_json else f"{r['ip']} ({r['country']})"
 
 
+def test(o, as_json):
+    """net test [speed | stability | dns | sites | route | ipv6 | all] --yes"""
+    from .collect import nettests
+    c = _cli()
+    kinds = [k.lower() for k in o.get("kinds") or []] or ["all"]
+    if "all" in kinds:
+        kinds = list(nettests.KINDS)
+    bad = [k for k in kinds if k not in nettests.KINDS]
+    if bad:
+        raise c._Fail("net test " + " | ".join(nettests.KINDS + ("all",)), 2)
+    what = ", ".join(t("nt_" + k) for k in kinds)
+    c._confirm(o.get("yes"), what + _L(" (internete sınama paketleri" + ("; hız testi birkaç yüz MB harcar)" if "speed" in kinds
+                                                                          else ")"),
+                                       " (probe packets to the internet" + ("; the speed test uses a few hundred MB)"
+                                                                            if "speed" in kinds else ")")))
+    res = {k: nettests.run(k) for k in kinds}
+    if as_json:
+        return {k: {"result": r, "view": nettests.view(k, r)} for k, r in res.items()}
+    return "\n\n".join(f"== {t('nt_' + k)}\n" + nettests.text(k, r) for k, r in res.items())
+
+
+def security(o, as_json):
+    """net security [--blacklist --yes] [--personal]"""
+    from .collect import netsec
+    c = _cli()
+    if o.get("blacklist"):
+        c._confirm(o.get("yes"), _L("Dış IP'yi öğrenip Spamhaus / SpamCop / DroneBL kara listelerine sor",
+                                     "Look up the public IP on the Spamhaus / SpamCop / DroneBL blocklists"))
+    d = netsec.gather()
+    if o.get("blacklist"):
+        d["blacklist"] = netsec.blacklist()
+    topics = netsec.verdict(d)
+    if as_json:
+        if not o.get("personal") and d.get("blacklist"):
+            d["blacklist"]["ip"] = netsec.mask_ip(d["blacklist"]["ip"])
+        if not o.get("personal"):
+            d["upnp"].pop("wan_ip", None) if isinstance(d.get("upnp"), dict) else None
+        return {"topics": topics, "counts": netsec.counts(topics), "data": d}
+    return netsec.text(topics, d, o.get("personal"))
+
+
 SUB = {"status": status, "info": info, "wifi": wifi, "nearby": nearby, "routers": routers, "devices": devices,
-       "history": history, "speed": speed, "public-ip": public_ip}
+       "history": history, "speed": speed, "public-ip": public_ip, "test": test, "security": security}
 HANDLERS = {"net": net}
 COMMANDS = {"net": ("net [status | info | wifi | nearby | routers | devices [--scan --yes] | history [--days N] | speed --yes | "
-                    "public-ip --yes] [--personal]",
+                    "public-ip --yes | test [speed|stability|dns|sites|route|ipv6|all] --yes | security [--blacklist --yes]] [--personal]",
                     "internet neden kopuk, IP / Wi-Fi bilgileri, modem ve router, kopma geçmişi, hız",
                     "why the internet is down, IP / Wi-Fi details, modem and router, drop history, speed")}

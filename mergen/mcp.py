@@ -186,6 +186,24 @@ TOOLS = {
                      lambda a: ["net", a["kind"]] + _flag(a, "personal"), False),
     "speed_test": ("Internet speed test with speed.cloudflare.com (~20 s, may use a few hundred MB). Without confirm=true "
                    "only describes it.", _schema({"confirm": _B}), lambda a: ["net", "speed"] + _flag(a, "confirm", "yes"), True),
+    "network_security": ("Home network / IP security check (read-only, local network + current DNS only): ports the router "
+                         "opened via UPnP (to this PC or other devices), double NAT / CGNAT, firewall profiles, Remote Desktop, "
+                         "SMBv1, remote-access tools listening, Wi-Fi encryption (open / WEP / TKIP / WPA2 / WPA3) and WPS, DNS "
+                         "hijacking (known names resolve correctly? NXDOMAIN redirect?), hosts redirects, proxy, router admin "
+                         "over plain HTTP / Telnet. blacklist=true also looks up the public IP on Spamhaus / SpamCop / DroneBL "
+                         "(needs confirm=true; sends the IP to those lists).",
+                         _schema({"blacklist": _B, "confirm": _B}),
+                         lambda a: ["net", "security"] + _flag(a, "blacklist", "blacklist") + _flag(a, "confirm", "yes"),
+                         False),
+    "network_test": ("Internet tests: speed (down/up, latency under load, what it is enough for; ~20 s, a few hundred MB), "
+                     "stability (30 s ping to router and internet: loss / jitter and whether Wi-Fi or provider is at fault, "
+                     "gaming / video call suitability), dns (current DNS vs Cloudflare, Google, Quad9, AdGuard, OpenDNS), "
+                     "sites (16 popular services: reachable, slow, DNS block, connection reset, certificate interception), "
+                     "route (traceroute, double NAT, CGNAT, MTU), ipv6, or all. Without confirm=true only describes it.",
+                     _schema({"kinds": {"type": "array", "items": {"type": "string", "enum": ["speed", "stability", "dns",
+                                                                                              "sites", "route", "ipv6", "all"]}},
+                              "confirm": _B}, ["kinds"]),
+                     lambda a: ["net", "test"] + _words(a, "kinds") + _flag(a, "confirm", "yes"), True),
     "troubleshoot": ("Checks why something does not work (printer, sound, microphone, camera, Bluetooth, USB devices, Windows Update, "
                      "sleep, slow start-up) and returns the reason and what to do. Changes nothing.",
                      _schema({"topic": {"type": "string", "enum": ["printer", "sound", "mic", "camera", "bluetooth", "usb", "update",

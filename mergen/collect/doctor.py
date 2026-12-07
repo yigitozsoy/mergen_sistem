@@ -349,6 +349,20 @@ def check_problems():
     return out
 
 
+def check_netsec(topics=None):
+    """Ağ güvenliğinin kritik / uyarı bulguları (güvenlik duvarı check_security'de zaten var)."""
+    from . import netsec
+    if topics is None:
+        topics = netsec.verdict(netsec.gather())
+    out = []
+    for x in topics:
+        for f in x["findings"]:
+            if f["sev"] in ("crit", "warn") and not f["id"].startswith("fw_"):
+                out.append(F(f"net_{f['id']}", f["sev"], "security", f["title"],
+                             " ".join(s for s in (f["why"], f["fix"]) if s), "network", "netsec", "net security"))
+    return out
+
+
 def _reboot_pending():
     keys = [r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"]
@@ -442,6 +456,8 @@ def checkup(full=True, progress=None, sample_secs=3.0):
     if full:
         step("olay günlüğü okunuyor…", "reading the event log…")
         run(check_events)
+        step("ağ güvenliği denetleniyor…", "checking network security…")
+        run(check_netsec)
         step("sorunlar, yedek ve erişim denetleniyor…", "checking problems, backup and access…")
         run(check_problems)
         step("temizlenebilir dosyalar ölçülüyor…", "measuring cleanable files…")

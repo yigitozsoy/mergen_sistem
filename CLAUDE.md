@@ -264,6 +264,12 @@ borulamada çıktı düzgün); Ayarlar'da "Claude'a MCP olarak ekle" (onaylı, k
 şu an geliştirme Python'unu gösteriyor); yeni komutlar `inventory`, `support-bundle`, `watch` (JSON akışı); MCP
 prompt'ları ("check-up yap ve açıkla").
 Önerilen sıra: A + B + C (görünür, küçük risk) → D → G → E / F seçilerek.
+**H. Güvenlik (2026-12-07; ağ / IP güvenliği ✅, parola denetimi öneri):** önce **ağ / IP güvenliği** (parolasız okunabilenler): router'ın UPnP ile açtığı
+port yönlendirmeleri (`GetGenericPortMappingEntry`), bu bilgisayarın dinleyen kapıları ve güvenlik duvarı durumu, DNS
+ele geçirme denetimi (router DNS cevabı ↔ 1.1.1.1), dış IP kara listede mi (DNSBL, onaylı), Wi-Fi güvenliği (açık /
+WEP / TKIP / WPS), modem arayüzü düz HTTP mi, CGNAT. Sonra küçük **parola sızıntı denetimi**: HIBP Pwned Passwords
+k-anonimlik (SHA-1'in yalnızca ilk 5 karakteri gider, parola kaydedilmez, onaylı); e-posta sızıntı araması HIBP'de
+ücretli API anahtarı ister → yalnızca haveibeenpwned.com'u açan bağlantı.
 
 ## 4. Klasör yapısı (hedef)
 ```
@@ -683,3 +689,25 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   görevi (varsayılan seçili) `{app}`'i HKCU `Path`'e ekler (`ChangesEnvironment=yes`), kaldırmada çıkarır.
   Donmuş konsol exe'sinde `open` yanındaki `mergen.exe`'yi başlatır. **Henüz derlenmedi** — ilk derlemede `mergen.com
   version` build.ps1'de denetlenir.
+- **İnternet testleri** (`collect/nettests.py`, İnternet › Testler `TestsTab`, anahtar `nettest`): hız (netdiag.speed_test +
+  yük notu A+…F, neye yeter, son 30 ölçüm `cache/net-speed.json`), kararlılık (30 sn router + 1.1.1.1 + 8.8.8.8 eşzamanlı
+  ping; kayıp router'da başlıyorsa Wi-Fi, sonra başlıyorsa operatör), DNS hızı (şu anki + WinUtil dns.json adlarıyla
+  genel DNS'ler; öneri düğmesi Windows ayarları › DNS'te yalnızca **seçer**, uygulamaz — `DnsTab.preselect`), site
+  erişimi (16 servis: DNS → 1.1.1.1'den yedek çözüm → TCP 443 → doğrulanan TLS HEAD; `site_state` engel türünü ayırır),
+  rota + MTU, IPv6. Saf yorumcular `*_verdict` + ortak `view()` / `text()` (arayüz, CLI, MCP aynı metin). Son sonuçlar
+  `cache/nettests.json`. Testler yalnızca düğmeyle; hız onaylı; "Tümünü çalıştır" tek onay, hız en sona. CLI
+  `net test <tür|all> --yes`, MCP `network_test`. Durum sekmesindeki "Hız testi" Testler sekmesine yönlendirir. Smoke
+  test sahte sonuçla çizer, ağa çıkmaz. CGNAT yorumu kesin değil ("olabilir"; dış adres Modem / router sekmesinde).
+- Ekran görüntüsü betiklerinde `QT_QPA_FONTDIR=C:/Windows/Fonts` ver; offscreen'de yoksa tüm yazılar kutu çıkar.
+- **Ağ / IP güvenliği** (`collect/netsec.py`, İnternet › Güvenlik `NetSecTab`, anahtar `netsec`): `gather()` ~4 sn, yalnızca
+  yerel ağ (SSDP / UPnP, router 23/80/443) + şu anki DNS'e 3 soru; `verdict()` saf → Çözüm sekmesiyle aynı konu biçimi
+  (troubleshoot.topic / finding). UPnP kapı listesi `netprobe.upnp_mappings` (GetGenericPortMappingEntry, yalnızca okuma,
+  sıra sonunda 500/713). Bu bilgisayara açılan riskli kapı (RDP, SMB, VNC…) kritik. Önündeki modem (özel DNS adresleri)
+  de SSDP ile sorulur ama başka alt ağdan genelde cevap vermez → çift NAT notu "modem yönlendirmedikçe" diye temkinli.
+  DNS ele geçirme: one.one.one.one / dns.google bilinen adrese mi çıkıyor + rastgele .com NXDOMAIN mi. Kara liste
+  (`blacklist()`) yalnızca onaylı: dış IP cloudflare.com'dan, tersine çevrilip Spamhaus zen / SpamCop / DroneBL'e DNS
+  sorgusu; Spamhaus 127.255.255.x = genel DNS'ten reddedildi (bilinmiyor), PBL (.10/.11) ev IP'sinde normal. Denerken
+  gerçek IP yerine `blacklist('127.0.0.2')` (her listede kayıtlı deneme adresi). Dış IP ekranda / CLI'da maskeli
+  (`mask_ip`, `--personal` açar). Check-up (tam) `check_netsec` ile kritik / uyarıları alır (güvenlik duvarı hariç —
+  check_security'de var). CLI `net security [--blacklist --yes]`, MCP `network_security` (salt okunur işaretli). Bu
+  makinede: Deco'da WPS açık (Deco'da kapatılamıyor olabilir), UPnP açık / kapı yok, çift NAT, AnyDesk dinliyor.

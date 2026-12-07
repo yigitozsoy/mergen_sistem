@@ -1528,6 +1528,121 @@ _st = _np.tab("netstatus")
 _st.show_result(dict(ND.verdict(_nd(up=False)), data=_nd(up=False)))
 check("durum: kopuk hat üstte yazar", _st.title.text() == ND.verdict(_nd(up=False))["title"] and _st.fix.text())
 check("durum: zincir boş çizilmez", not _st.chain.grab().isNull() and len(_st.chain.links) == 9)
+
+print("internet testleri (saf; ağa çıkılmaz)")
+from mergen.collect import nettests as NT  # noqa: E402
+check("yük notu", [NT.grade_bloat(10, x) for x in (12, 30, 60, 150, 300, 900)] == ["A+", "A", "B", "C", "D", "F"]
+      and NT.grade_bloat(None, 5) is None)
+_sp = {"down": 50, "up": 10, "idle_ms": 15, "down_ms": 40, "up_ms": 30, "grade": "A"}
+_u = dict(NT.speed_uses(_sp))
+check("hız neye yeter", sum(_u.values()) == 5 and NT.download_time(80) == 1000 and NT.download_time(0) is None)
+def _ps(avg, j, loss, got=60):
+    return {"avg": avg, "jitter": j, "loss": loss, "got": got, "spikes": 0}
+check("kararlılık: Wi-Fi suçlu", NT.stability_verdict({"targets": {"router": _ps(30, 40, 5), "cloudflare": _ps(50, 45, 6)}})["where"] == "local")
+check("kararlılık: operatör suçlu", NT.stability_verdict({"targets": {"router": _ps(2, 1, 0), "cloudflare": _ps(50, 40, 4)}})["where"] == "isp")
+_sv = NT.stability_verdict({"targets": {"router": _ps(2, 1, 0), "cloudflare": _ps(12, 1, 0), "google": _ps(14, 2, 0)}})
+check("kararlılık: temiz hat", _sv["where"] == "none" and _sv["quality"] == "good" and all(ok for _n, ok in _sv["uses"]))
+check("kararlılık: cevap yok", NT.stability_verdict({"targets": {"cloudflare": _ps(None, None, 100, 0)}})["where"] == "down")
+check("kararlılık: router ping kapalı", NT.stability_verdict({"targets": {"router": _ps(None, None, 100, 0),
+                                                                          "cloudflare": _ps(12, 1, 0)}})["where"] == "none")
+_dn = {"servers": NT.rank_dns([{"name": "Cur", "ip": "192.168.1.1", "current": True, "median": 60, "ok": 100},
+                               {"name": "Cloudflare", "ip": "1.1.1.1", "current": False, "median": 9, "ok": 100},
+                               {"name": "Bad", "ip": "9.9.9.9", "current": False, "median": 5, "ok": 40}])}
+check("DNS sıralama + öneri", _dn["servers"][0]["name"] == "Cloudflare" and NT.view("dns", _dn)["suggest_dns"] == "Cloudflare")
+_dn2 = {"servers": NT.rank_dns([dict(_dn["servers"][1], current=True, name="Cur"), dict(_dn["servers"][1], median=8)])}
+check("DNS: fark küçükse önerilmez", NT.dns_verdict(_dn2)["suggest"] is None)
+check("DNS: hiçbiri cevap vermez", NT.dns_verdict({"servers": [dict(_dn["servers"][2])]})["suggest"] is None)
+check("site durumu", [NT.site_state(x) for x in (
+    {"ip": "142.250.1.1", "total_ms": 200}, {"ip": "142.250.1.1", "total_ms": 3000}, {"ip": None},
+    {"ip": None, "alt_ip": "1.2.3.4"}, {"ip": "10.0.0.5"}, {"ip": "1.2.3.4", "error": "tcp"},
+    {"ip": "1.2.3.4", "error": "reset"}, {"ip": "1.2.3.4", "error": "cert"}, {"ip": "1.2.3.4", "error": "http"})]
+      == ["ok", "slow", "dns_fail", "dns_block", "dns_block", "tcp_fail", "reset", "cert", "http_fail"])
+check("site metinleri tam", set(NT.SITE_TEXT) == {"ok", "slow", "dns_fail", "dns_block", "tcp_fail", "reset", "cert", "http_fail"})
+_rt = {"hops": [{"hop": 1, "ip": "192.168.68.1", "ms": 2}, {"hop": 2, "ip": "192.168.1.1", "ms": 3},
+                {"hop": 3, "ip": "100.64.0.1", "ms": 9}, {"hop": 4, "ip": None, "ms": None},
+                {"hop": 5, "ip": "1.1.1.1", "ms": 95}], "mtu": 1492}
+check("rota: çift NAT, CGNAT, sıçrama, MTU", len(NT.route_verdict(_rt)["notes"]) == 4)
+check("IPv6 durumları", [NT.ipv6_verdict(x)["state"] for x in ({"reach": {"a": 20}}, {"global": ["2a00::1"], "reach": {"a": None}},
+                                                               {"reach": {}})] == ["ok", "broken", "none"])
+_fake = {"speed": _sp, "stability": {"targets": {"router": _ps(2, 1, 0), "cloudflare": _ps(12, 1, 0)}}, "dns": _dn,
+         "sites": {"sites": [dict({"ip": "1.2.3.4", "total_ms": 100}, name="Google", state="ok"),
+                             dict({"ip": "1.2.3.4", "error": "cert"}, name="Discord", state="cert")]},
+         "route": _rt, "ipv6": {"reach": {}}}
+check("her test için görünüm + metin", set(_fake) == set(NT.KINDS) and all(NT.view(k, r)["notes"] or NT.view(k, r)["rows"]
+                                                                          for k, r in _fake.items())
+      and all(NT.text(k, r) for k, r in _fake.items()))
+check("hız ölçülemedi", NT.view("speed", {})["notes"] and not NT.view("speed", {})["metrics"])
+code_, out_ = cli_run(["net", "test", "dns"])
+check("cli net test onay ister", code_ == 3)
+check("cli net test bilinmeyen tür", cli_run(["net", "test", "bogus", "--yes"])[0] == 2)
+check("mcp network_test", "network_test" in {x["name"] for x in mcp.tool_list()})
+_tt = _np.tab("nettest")
+_tt.ensure_loaded()
+_tt.start = lambda *a, **k: (_ for _ in ()).throw(AssertionError("testte ağ testi başlatılmaz"))
+for _k, _r in _fake.items():
+    _tt._render(_k, _r, __import__("time").time())
+check("Testler sekmesi sahte sonuçları çizer", all(_tt.cards[k]["body"].count() > 0 for k in NT.KINDS)
+      and _tt.cards["speed"]["when"].text() == tr_("nt_just_now"))
+
+print("ağ güvenliği (saf; ağa çıkılmaz)")
+from mergen.collect import netsec as NS  # noqa: E402
+check("dış IP gizlenir", NS.mask_ip("85.104.12.34") == "85.104.x.x")
+check("Wi-Fi şifreleme düzeyi", [NS.wifi_level(x)[0] for x in ({"auth": "Open"}, {"auth": "WPA2-PSK", "cipher": "WEP-104"},
+      {"auth": "WPA-PSK"}, {"auth": "WPA2-PSK", "cipher": "TKIP"}, {"auth": "WPA2-PSK", "security": "WPA2"},
+      {"auth": "WPA3-SAE"})] == ["crit", "crit", "warn", "warn", "ok", "ok"])
+check("kara liste anlamları", [NS.bl_meaning(z, c)[0] for z, c in (
+    ("zen.spamhaus.org", ["127.0.0.4"]), ("zen.spamhaus.org", ["127.0.0.11"]), ("zen.spamhaus.org", ["127.255.255.254"]),
+    ("zen.spamhaus.org", []), ("bl.spamcop.net", ["127.0.0.2"]), ("dnsbl.dronebl.org", None))]
+      == ["listed", "policy", "unknown", "clean", "listed", "unknown"])
+_ns = {"time": 0, "gateway": "192.168.1.1", "ip": "192.168.1.10", "dns": ["192.168.1.1"], "wired": False,
+       "profiles": [{"name": "ev", "alias": "Wi-Fi", "category": "Private"}],
+       "firewall": {"Domain": True, "Private": False, "Public": True},
+       "listen": [{"port": 3389, "ip": "0.0.0.0", "pid": 1, "name": "svchost.exe", "exe": None},
+                  {"port": 7070, "ip": "0.0.0.0", "pid": 2, "name": "AnyDesk.exe", "exe": None}],
+       "rdp": True, "smb1": {"server": True, "client": False},
+       "wifi": {"auth": "Open", "security": None, "cipher": None, "wps": True},
+       "upnp": {"found": True, "wan_ip": "85.104.12.34", "upstream": [], "mappings": [
+           {"external": 3389, "protocol": "TCP", "internal": 3389, "client": "192.168.1.10", "enabled": True, "desc": "x",
+            "router": "192.168.1.1"},
+           {"external": 3074, "protocol": "UDP", "internal": 3074, "client": "192.168.1.20", "enabled": True, "desc": "Xbox",
+            "router": "192.168.1.1"}]},
+       "web": {"ports": [23, 80], "http": True, "https": False, "redirect": False},
+       "dnscheck": [{"server": "192.168.1.1", "canary": {"one.one.one.one": ["6.6.6.6"], "dns.google": ["8.8.8.8"]}, "nx": []}],
+       "hosts": [("0.0.0.0", "ads.example"), ("6.6.6.6", "bank.example")], "proxy": "127.0.0.1:8888",
+       "blacklist": {"ip": "85.104.12.34", "lists": [{"zone": "zen.spamhaus.org", "name": "Spamhaus", "codes": ["127.0.0.4"]}]}}
+_nt = NS.verdict(_ns)
+_ids = {f["id"]: f["sev"] for x in _nt for f in x["findings"]}
+check("ağ güvenliği: kötü ağda bulgular", _ids.get("map_3389") == "crit" and _ids.get("map_others") == "info"
+      and _ids.get("fw_private") == "crit" and _ids.get("open_private") == "warn" and _ids.get("smb1") == "warn"
+      and _ids.get("wifi_enc") == "crit" and _ids.get("wps") == "warn" and _ids.get("hijack_192.168.1.1") == "crit"
+      and _ids.get("hosts") == "warn" and _ids.get("telnet") == "warn" and _ids.get("bl_spamhaus") == "warn"
+      and "remote_tools" in _ids and "rdp" in _ids and "proxy" in _ids)
+from mergen.pages.network import NetSecTab as _NST  # noqa: E402
+check("ağ güvenliği: her bulgunun düğmesi tanımlı", all(
+    f["action"] in (None, "router_web") or f["action"] in _NST.ACTION_URI or f["action"] in _NST.ACTION_GO
+    for x in _nt for f in x["findings"]))
+_good = dict(_ns, firewall={"Domain": True, "Private": True, "Public": True}, listen=[], rdp=False, smb1={},
+             wifi={"auth": "WPA2-PSK", "security": "WPA2", "wps": False}, upnp={"found": False, "mappings": []},
+             web={"ports": [443], "http": False, "https": True}, hosts=[], proxy=None, blacklist=None,
+             dnscheck=[{"server": "1.1.1.1", "canary": {"one.one.one.one": ["1.1.1.1"], "dns.google": ["8.8.4.4"]}, "nx": []}])
+check("ağ güvenliği: temiz ağda sorun yok", NS.counts(NS.verdict(_good)) == {"crit": 0, "warn": 0})
+check("ağ güvenliği: NXDOMAIN yönlendirmesi", "nx_1.1.1.1" in {f["id"] for x in NS.verdict(dict(_good, dnscheck=[
+    dict(_good["dnscheck"][0], nx=["5.5.5.5"])])) for f in x["findings"]})
+check("ağ güvenliği: CGNAT", "cgnat" in {f["id"] for x in NS.verdict(dict(_good, upnp={"found": True, "wan_ip": "100.70.1.2",
+                                                                                      "mappings": []})) for f in x["findings"]})
+check("ağ güvenliği: metin dış IP'yi gizler", "85.104.x.x" in NS.text(_nt, _ns) and "85.104.12.34" not in NS.text(_nt, _ns))
+from mergen.collect import doctor as _DRn  # noqa: E402
+check("check-up ağ bulguları (güvenlik duvarı hariç)", {f["id"] for f in _DRn.check_netsec(_nt)} >= {"net_map_3389", "net_hijack_192.168.1.1"}
+      and not any(f["id"].startswith("net_fw_") for f in _DRn.check_netsec(_nt)))
+check("cli net security --blacklist onay ister", cli_run(["net", "security", "--blacklist"])[0] == 3)
+check("mcp network_security salt okunur", any(x["name"] == "network_security" and x["annotations"].get("readOnlyHint")
+                                              for x in mcp.tool_list()))
+_sx = _np.tab("netsec")
+_sx.load = lambda: None                                   # testte ağ taraması yok
+_sx.show_result(_ns)
+from PyQt6.QtWidgets import QLabel as _QL  # noqa: E402
+check("Güvenlik sekmesi sahte sonucu çizer", _sx.box.count() >= 6 and "Badge" in {
+    w.objectName() for w in _sx.findChildren(_QL)})
 w.show_page("system")
 
 print("çözüm (saf mantık; ayar değişmez, yük denemesi yapılmaz)")
