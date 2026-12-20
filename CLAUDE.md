@@ -264,7 +264,7 @@ borulamada çıktı düzgün); Ayarlar'da "Claude'a MCP olarak ekle" (onaylı, k
 şu an geliştirme Python'unu gösteriyor); yeni komutlar `inventory`, `support-bundle`, `watch` (JSON akışı); MCP
 prompt'ları ("check-up yap ve açıkla").
 Önerilen sıra: A + B + C (görünür, küçük risk) → D → G → E / F seçilerek.
-**H. Güvenlik (2026-12-07; ağ / IP güvenliği ✅, parola denetimi öneri):** önce **ağ / IP güvenliği** (parolasız okunabilenler): router'ın UPnP ile açtığı
+**H. Güvenlik (2026-12-07; ağ / IP güvenliği ✅, güvenlik karnesi + tek Güvenlik sayfası ✅, parola denetimi öneri):** önce **ağ / IP güvenliği** (parolasız okunabilenler): router'ın UPnP ile açtığı
 port yönlendirmeleri (`GetGenericPortMappingEntry`), bu bilgisayarın dinleyen kapıları ve güvenlik duvarı durumu, DNS
 ele geçirme denetimi (router DNS cevabı ↔ 1.1.1.1), dış IP kara listede mi (DNSBL, onaylı), Wi-Fi güvenliği (açık /
 WEP / TKIP / WPS), modem arayüzü düz HTTP mi, CGNAT. Sonra küçük **parola sızıntı denetimi**: HIBP Pwned Passwords
@@ -711,3 +711,22 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   (`mask_ip`, `--personal` açar). Check-up (tam) `check_netsec` ile kritik / uyarıları alır (güvenlik duvarı hariç —
   check_security'de var). CLI `net security [--blacklist --yes]`, MCP `network_security` (salt okunur işaretli). Bu
   makinede: Deco'da WPS açık (Deco'da kapatılamıyor olabilir), UPnP açık / kapı yok, çift NAT, AnyDesk dinliyor.
+- **Güvenlik sayfası** (`pages/security.py`, anahtar `security`, Sorun çözme'de Teşhis'in yanında; 2026-12-07): Karne (`harden`,
+  yeni) + taşınan Koruma (`security`, eskiden Teşhis), Ağ (`netsec`, eskiden İnternet), Hesaplar ve erişim (`fxaccess`, eskiden
+  Çözüm). Sekme sınıfları eski modüllerinde durur, yalnızca TABS listeleri değişti. Eski adresler `nav.MOVED` ile
+  `open_page`'de yönlenir (önbellekteki check-up bulguları eski sayfa / sekmeyi taşıyabilir).
+- **Güvenlik karnesi** (`collect/harden.py`): `gather()` ~0,7 sn, yönetici istemez (Win32_DeviceGuard, MSFT_MpPreference /
+  MpComputerStatus, kayıt, NetUserModalsGet, `powercfg /q` son iki onaltılık = AC / DC). `evaluate()` saf → madde
+  {id, group, weight crit/warn/info, sev, title, state, why, fix, action}; puan = açık ayarların ağırlığı / toplam (3/2/1).
+  Defender maddeleri yalnızca AMRunningMode Normal / EDR iken. Yönetici değilken MpPreference'ta ASR kimlikleri None
+  gelir (PowerShell'in `@($null).Count` = 1'i yanıltır) ve dışlamalar okunamaz. Win11 22H2+ (22621) engel listesi
+  değer yoksa açık sayılır.
+- **Karne düzeltmeleri** `FIXES` (WinUtil biçiminde kayıt girdileri + PowerShell): `engine.Tweak("__hd_<id>")` kurulup
+  engine.plan / execute; eski değerler tweaks-undo.json'a aynı anahtarla (WinUtil geri alma listesi `__` önekini
+  göstermez), Defender betiklerinin geri alması o anki gerçek değerden kurulup kayda `undo_ps` olarak yazılır. HVCI,
+  LSA koruması, bulut koruması, kurcalama, fidye yazılımı koruması, SmartScreen, kilit → yalnızca Windows sayfası
+  (`windowsdefender://…`, uyumsuz sürücü / izin listesi denetimini Windows yapsın). ASR yalnızca Microsoft'un 3 "standart
+  koruma" kuralını ekler, geri alma yalnızca eklediklerini siler. Check-up karneyi tek özet bulgu olarak alır (her kapalı
+  ayar ayrı uyarı olsaydı puan çökerdi) + kritik maddeler. CLI `harden [fix|undo <id> --yes]`, MCP `security_scorecard`
+  (salt okunur) / `security_fix` (confirm). Bu makinede 58/100: UAC hiç sormuyor (ConsentPromptBehaviorAdmin 0), HVCI /
+  LSA / bulut koruması kapalı, PUA izleme kipinde; hiçbir düzeltme gerçek sistemde uygulanmadı (yalnızca sahte kök).

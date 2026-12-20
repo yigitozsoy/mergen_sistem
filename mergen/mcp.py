@@ -135,6 +135,17 @@ TOOLS = {
                 lambda a: ["checkup"] + _flag(a, "quick") + _flag(a, "include_ok", "all"), False),
     "security_status": ("Microsoft Defender / other antivirus, real-time protection, definition age, last scan, "
                         "firewall profiles, UAC and Defender threat history.", _schema(), lambda a: ["security"], False),
+    "security_scorecard": ("Security hardening scorecard (0-100): Secure Boot, TPM, memory integrity (HVCI), LSA "
+                           "protection, vulnerable driver blocklist, Spectre mitigations, WDigest, Defender tamper / cloud / "
+                           "PUA / network protection / ASR rules / ransomware protection, SmartScreen, UAC level, file "
+                           "extensions, AutoRun, PowerShell 2.0 and logging, auto lock, LLMNR, guest SMB, NTLM level, "
+                           "account lockout. Each item says whether mergen can fix it (security_fix) or which Windows "
+                           "Security page to open.", _schema(), lambda a: ["harden"], False),
+    "security_fix": ("Turn on one recommended setting from security_scorecard (id from its output), or undo=true to restore the "
+                     "values saved before. Without confirm=true only previews the exact registry / PowerShell changes. "
+                     "Admin changes show one UAC prompt; some need a restart.",
+                     _schema({"id": _S, "undo": _B, "confirm": _B}, ["id"]),
+                     lambda a: ["harden", "undo" if a.get("undo") else "fix", str(a["id"])] + _flag(a, "confirm", "yes"), True),
     "suspicious_processes": ("Scan running processes for malware / hidden crypto-miner signs: known miner names, mining "
                              "pool URLs or algorithms in the command line, connections to pool ports, Windows process "
                              "names running from the wrong folder or look-alike names, executables in Temp / Downloads, "

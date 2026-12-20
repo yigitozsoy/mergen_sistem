@@ -6,7 +6,8 @@ import os
 import time
 
 from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+                             QVBoxLayout, QWidget)
 
 from .. import nav
 from ..config import CACHE_DIR, log_error, read_json
@@ -50,6 +51,32 @@ def _pill(text, fn, primary=False):
     return b
 
 
+def run_safe_fix_dialog(parent, on_done=None):
+    """Önizlemeli + yedekli Güvenli Onarım iletişim kutusu (Genel Sağlık ve Doktor sekmeleri paylaşır)."""
+    from ..collect import sysfix
+    plan = sysfix.plan_safe()
+    if not plan:
+        QMessageBox.information(parent, t("home_fix_safe"), t("fix_safe_none"))
+        return
+    lines = [f"• {p['title']}\n  {p['detail']}" for p in plan]
+    msg = t("fix_safe_confirm") + "\n\n" + "\n".join(lines)
+    if QMessageBox.question(parent, t("home_fix_safe"), msg) != QMessageBox.StandardButton.Yes:
+        return
+    res = sysfix.apply_safe(ids=[p["id"] for p in plan])
+    summary = []
+    for r in res.get("results", []):
+        if r["id"] == "cleanup_safe":
+            mb = r.get("freed", 0) / (1024 * 1024)
+            summary.append(t("fix_safe_freed", mb=f"{mb:.0f}"))
+        elif r.get("ok"):
+            summary.append(f"{r['id']}: {len(r.get('removed', []))}")
+        else:
+            summary.append(f"{r['id']}: {r.get('error')}")
+    QMessageBox.information(parent, t("home_fix_safe"), "\n".join(summary) or t("done"))
+    if on_done:
+        on_done()
+
+
 class HomePage(Page):
     key = "home"
     icon = "home"
@@ -61,7 +88,7 @@ class HomePage(Page):
         self.mode_hint.setObjectName("Secondary")
         bar.addWidget(self.mode_hint, 1)
         self.mode_chips = {}
-        for m in ("simple", "expert"):
+        for m in ("simple", "it", "expert"):
             c = Chip(t("ui_mode_" + m))
             c.clicked.connect(lambda _c=False, k=m: self._set_mode(k))
             bar.addWidget(c)
@@ -74,8 +101,9 @@ class HomePage(Page):
         lay.setContentsMargins(0, 0, 6, 12)
         lay.setSpacing(14)
 
-        # check-up
+        # genel sağlık (check-up)
         f, v, head = _card(t("home_checkup"), "shield")
+        head.addWidget(_pill(t("home_fix_safe"), self._run_fix_safe))
         head.addWidget(_pill(t("home_all_findings"), lambda: self._open("doctor", "checkup")))
         head.addWidget(_pill(t("home_run_checkup"), self._run_checkup, primary=True))
         row = QHBoxLayout()
@@ -89,6 +117,10 @@ class HomePage(Page):
         self.score_sub.setObjectName("Secondary")
         self.score_sub.setWordWrap(True)
         col.addWidget(self.score_sub)
+        self.score_trend = QLabel()
+        self.score_trend.setObjectName("Secondary")
+        self.score_trend.setVisible(False)
+        col.addWidget(self.score_trend)
         self.findings = QVBoxLayout()
         self.findings.setSpacing(4)
         col.addLayout(self.findings)
@@ -157,6 +189,13 @@ class HomePage(Page):
         self.score.setText(str(d.get("score", "—")))
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(d.get("time") or 0))
         self.score_sub.setText(t("home_checkup_sub", c=n["crit"], w=n["warn"], when=when))
+        hist = read_json(os.path.join(CACHE_DIR, "checkup_history.json")) or []
+        scores = [str(x.get("score")) for x in hist[-7:] if isinstance(x, dict) and x.get("score") is not None]
+        if len(scores) >= 2:
+            self.score_trend.setText(t("home_score_trend", seq=" → ".join(scores)))
+            self.score_trend.setVisible(True)
+        else:
+            self.score_trend.setVisible(False)
         for f in fs[:5]:
             self.findings.addWidget(self._finding_row(f))
         if not fs:
@@ -176,6 +215,12 @@ class HomePage(Page):
         lab.setObjectName("RowValue")
         lab.setToolTip(f.get("detail", ""))
         h.addWidget(lab, 1)
+        if str(f.get("cli") or "").startswith("fix-safe"):
+            fx = QPushButton(t("dr_fix_now"))
+            fx.setObjectName("LinkBtn")
+            fx.setCursor(Qt.CursorShape.PointingHandCursor)
+            fx.clicked.connect(lambda _c=False: self._run_fix_safe())
+            h.addWidget(fx)
         if f.get("page"):
             go = QPushButton(t("dr_go"))
             go.setObjectName("LinkBtn")
@@ -207,6 +252,9 @@ class HomePage(Page):
         win = self.window()
         if hasattr(win, "open_page"):
             win.open_page(page, tab)
+
+    def _run_fix_safe(self):
+        run_safe_fix_dialog(self, on_done=self.reload)
 
     def _run_checkup(self):
         self._open("doctor", "checkup")

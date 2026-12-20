@@ -21,6 +21,7 @@ from ..widgets.table import Col
 from .programs import ProgramsPage, SubTab, fsize
 
 CACHE = os.path.join(DATA_DIR, "cache", "checkup.json")
+HISTORY_CACHE = os.path.join(DATA_DIR, "cache", "checkup_history.json")
 SEV_KEY = {"crit": "dr_sev_crit", "warn": "dr_sev_warn", "info": "dr_sev_info", "ok": "dr_sev_ok"}
 
 
@@ -86,6 +87,7 @@ class CheckupTab(SubTab):
         bar.insertWidget(0, self.score)
         self.cb_ok = self.check("dr_show_ok", "doctor_show_ok", True)
         bar.addWidget(self.cb_ok)
+        bar.addWidget(_pill(t("home_fix_safe"), self._run_fix_safe))
         self.result = None
 
     def columns(self):
@@ -126,6 +128,18 @@ class CheckupTab(SubTab):
             os.makedirs(os.path.dirname(CACHE), exist_ok=True)
             with open(CACHE, "w", encoding="utf-8") as f:
                 json.dump(d, f, ensure_ascii=False, default=str)
+            hist = []
+            try:
+                with open(HISTORY_CACHE, encoding="utf-8") as hf:
+                    hist = json.load(hf) or []
+            except (OSError, ValueError):
+                hist = []
+            entry = {"t": int(d.get("time") or time.time()), "score": d.get("score")}
+            if not hist or entry["t"] - int(hist[-1].get("t") or 0) >= 3600 or hist[-1].get("score") != entry["score"]:
+                hist.append(entry)
+                hist = hist[-14:]
+                with open(HISTORY_CACHE, "w", encoding="utf-8") as hf:
+                    json.dump(hist, hf, ensure_ascii=False)
         except OSError as e:
             log_error(f"checkup cache: {e!r}")
         return d
@@ -169,10 +183,19 @@ class CheckupTab(SubTab):
             if tab and p is not None and hasattr(p, "show_tab"):
                 p.show_tab(tab)
 
+    def _run_fix_safe(self):
+        from .home import run_safe_fix_dialog
+        run_safe_fix_dialog(self, on_done=self.load)
+
     def activate(self, r):
+        if str(r.get("cli") or "").startswith("fix-safe"):
+            TextDialog(self, r["title"], r["detail"] or r["title"], self._run_fix_safe, t("dr_fix_now")).exec()
+            return
         TextDialog(self, r["title"], r["detail"] or r["title"], (lambda: self.go(r)) if r.get("page") else None).exec()
 
     def menu(self, m, r):
+        if str(r.get("cli") or "").startswith("fix-safe"):
+            self.add(m, "dr_fix_now", self._run_fix_safe, True)
         self.add(m, "dr_go", lambda: self.go(r), r.get("page"))
         self.copy_menu(m, [("col_finding", f"{r['title']}\n{r['detail']}"), ("dr_cli", r.get("cli") and
                                                                               f"mergen --cli {r['cli']}")])
@@ -574,7 +597,7 @@ class InstallTab(QWidget):
 class DoctorPage(ProgramsPage):
     key = "doctor"
     icon = "shield"
-    TABS = [CheckupTab, SecurityTab, HogsTab, UpgradeTab, InstallTab]
+    TABS = [CheckupTab, HogsTab, UpgradeTab, InstallTab]       # SecurityTab → Güvenlik sayfası
     PREF_TAB = "doctor_tab"
 
     def scan_folder(self, path):

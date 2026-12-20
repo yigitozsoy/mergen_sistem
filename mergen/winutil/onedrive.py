@@ -16,6 +16,7 @@ import ctypes
 import json
 import os
 import shutil
+import subprocess
 import time
 import winreg
 
@@ -31,8 +32,9 @@ FOLDERS = [
     ("videos", "My Video", "Videos"),
     ("downloads", "{374DE290-123F-4565-9164-39C4925E467B}", "Downloads"),
 ]
-# Belgeler'in ikinci kimliği: Windows bazen {F42EE2D3-…} değerini de tutar; aynı yola güncellenir.
-ALIASES = {"Personal": ["{F42EE2D3-909F-4907-8871-4C22FC0BF756}"], "My Pictures": ["{0DDD015D-B06C-45D5-8C4C-F59713854639}"],
+# Belgeler'in ikinci kimliği: Windows bazen {F42EE2D3-…} ve {24D89E24-…} değerlerini de tutar; aynı yola güncellenir.
+ALIASES = {"Personal": ["{F42EE2D3-909F-4907-8871-4C22FC0BF756}", "{24D89E24-2F19-4534-9DDE-6A6671FBB8FE}"],
+           "My Pictures": ["{0DDD015D-B06C-45D5-8C4C-F59713854639}"],
            "Desktop": ["{754AC886-DF64-4CBA-86B5-F7FBF4FBCEF5}"],
            "{374DE290-123F-4565-9164-39C4925E467B}": ["{7D83EE9B-2244-4E70-B1F5-5393042AF1E4}"]}
 FILE_ATTRIBUTE_OFFLINE = 0x1000
@@ -289,9 +291,47 @@ def has_undo(ctx):
     return bool(_load_undo(ctx).get("User Shell Folders"))
 
 
-def move(ctx, item, remove_source=False, progress=None, cancel=None):
-    """Tek klasör: kopyala → doğrula → kayıt defteri → (isteğe bağlı) kaynağı Geri Dönüşüm Kutusu'na.
-    -> {"ok", "stage", "bad"}. Bir aşama başarısızsa sonrakiler yapılmaz."""
+def create_junction(src, dst):
+    """Boşalan eski klasörün yerine hedefe yönlenen NTFS Junction (emniyet ağı) oluşturur.
+    -> {"ok": bool, "error": str | None, "locks": [süreç adı…]}"""
+    if not src or not dst or not os.path.isdir(dst):
+        return {"ok": False, "error": "target_missing", "locks": []}
+    if os.path.exists(src):
+        has_files = any(True for _r, _d, fs in os.walk(src) if fs)
+        if has_files:
+            return {"ok": False, "error": "source_not_empty", "locks": []}
+        try:
+            shutil.rmtree(src)
+        except OSError as e:
+            holders = []
+            try:
+                from ..collect import locks as _locks
+                r = _locks.find(src)
+                holders = sorted({x["name"] for x in r.get("rows", []) if x.get("name")})
+            except Exception:
+                pass
+            return {"ok": False, "error": str(e), "locks": holders}
+    try:
+        p = subprocess.run(["cmd", "/c", "mklink", "/J", src, dst], capture_output=True, text=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=15)
+        if p.returncode != 0:
+            return {"ok": False, "error": (p.stderr or p.stdout or f"rc={p.returncode}").strip(), "locks": []}
+    except OSError as e:
+        return {"ok": False, "error": str(e), "locks": []}
+    return {"ok": True, "error": None, "locks": []}
+
+
+def orphan_folders(ctx=None):
+    """OneDrive çalışmadığı halde OneDrive altında kalan bilinen klasörler."""
+    ctx = ctx or Ctx()
+    if onedrive_running():
+        return []
+    return [f for f in folders(ctx) if f["in_onedrive"]]
+
+
+def move(ctx, item, remove_source=False, create_junction_link=False, progress=None, cancel=None):
+    """Tek klasör: kopyala → doğrula → kayıt defteri → (isteğe bağlı) kaynağı Geri Dönüşüm Kutusu'na → (isteğe bağlı)
+    eski yola NTFS Junction emniyet ağı. -> {"ok", "stage", "bad", "junction"}. Bir aşama başarısızsa sonrakiler yapılmaz."""
     if item.get("blocked"):
         return {"ok": False, "stage": "check", "bad": item["blocked"]}
     ok, bad = copy_verify(item, progress, cancel)
@@ -308,7 +348,10 @@ def move(ctx, item, remove_source=False, progress=None, cancel=None):
         for i in range(0, len(paths), 200):
             if not to_recycle_bin(paths[i:i + 200]):
                 return {"ok": False, "stage": "remove", "bad": ["recycle"]}
-    return {"ok": True, "stage": "done", "bad": []}
+    jres = None
+    if create_junction_link and remove_source:
+        jres = create_junction(item["src"], item["dst"])
+    return {"ok": True, "stage": "done", "bad": [], "junction": jres}
 
 
 def notify_shell():

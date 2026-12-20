@@ -44,10 +44,10 @@ class NavButton(QToolButton):
         self.setCheckable(True)
         self.setText(text)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.setFixedSize(72, 64)
+        self.setFixedSize(68, 56)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        theme.icon(self, icon_name, "text", 22)
+        theme.icon(self, icon_name, "text", 20)
 
 
 class _UpdBridge(QObject):
@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         self.titlebar.maximize.connect(self.toggle_maximized)
         self.titlebar.close.connect(self.close)
         self.titlebar.theme_clicked.connect(self.toggle_theme)
+        self.titlebar.palette_clicked.connect(self.open_palette)
         self.titlebar.prefs_clicked.connect(self.show_prefs_menu)
         self.titlebar.search_changed.connect(self._on_search)
         v.addWidget(self.titlebar)
@@ -162,6 +163,7 @@ class MainWindow(QMainWindow):
 
         self.current = None
         self._restore_geometry()
+        theme.changed.connect(lambda _: self._apply_corners())
         start = prefs.get("last_page", "home")
         self.show_page(start if start in self.nav else self.page_classes[0].key)
 
@@ -204,13 +206,14 @@ class MainWindow(QMainWindow):
 
     def open_page(self, key, tab=None):
         """Sayfayı (ve varsa alt sekmesini) aç — bulgular, ana sayfa ve palet bunu kullanır."""
+        key, tab = navmodel.MOVED.get((key, tab), (key, tab))
         self.show_page(key)
         p = self.pages.get(key)
         if tab and p is not None and hasattr(p, "show_tab"):
             p.show_tab(tab)
 
     def set_ui_mode(self, m):
-        prefs.set("ui_mode", "simple" if m == "simple" else "expert")
+        prefs.set("ui_mode", m if m in ("simple", "it", "expert") else "expert")
         self._sync_subnav()
 
     def palette_items(self):
@@ -330,17 +333,12 @@ class MainWindow(QMainWindow):
         tm = m.addMenu(t("theme"))
         g = QActionGroup(tm)
         cur = current_variant()
-        for fam in ("dark", "light"):
-            if fam == "light":
-                tm.addSeparator()
-            for vid, info in VARIANTS.items():
-                if info[2] != fam:
-                    continue
-                a = tm.addAction(variant_label(vid))
-                a.setCheckable(True)
-                a.setChecked(vid == cur)
-                a.setActionGroup(g)
-                a.triggered.connect(lambda _c=False, x=vid: theme.apply(x))
+        for vid in VARIANTS:
+            a = tm.addAction(variant_label(vid))
+            a.setCheckable(True)
+            a.setChecked(vid == cur)
+            a.setActionGroup(g)
+            a.triggered.connect(lambda _c=False, x=vid: theme.apply(x))
         am = m.addMenu(t("accent"))
         g2 = QActionGroup(am)
         cur_acc = prefs.get("accent", "gray")
@@ -361,7 +359,7 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _c=False, x=code: self.set_language(x))
         vm = m.addMenu(t("ui_mode"))
         g4 = QActionGroup(vm)
-        for md in ("simple", "expert"):
+        for md in ("simple", "it", "expert"):
             a = vm.addAction(t("ui_mode_" + md))
             a.setCheckable(True)
             a.setChecked(navmodel.mode() == md)
@@ -494,10 +492,14 @@ class MainWindow(QMainWindow):
             pass
 
     def _apply_corners(self):
-        """Windows 11'de yuvarlak köşe (Windows 10'da sessizce yok sayılır)."""
+        """Windows 11'de yuvarlak köşe ve koyu/açık çerçeve (Windows 10'da sessizce yok sayılır)."""
         try:
+            hwnd = int(self.winId())
+            dwm = ctypes.windll.dwmapi
             pref = ctypes.c_int(2)   # DWMWCP_ROUND
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(int(self.winId()), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+            dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+            dark = ctypes.c_int(1 if current_name() == "dark" else 0)
+            dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
         except Exception:
             pass
 

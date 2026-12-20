@@ -116,7 +116,9 @@ class ProcessSampler:
             pid = e["pid"]
             key = (pid, round(e["create"], 3))
             alive.add(key)
-            st = self._static(pid, key, e["name"], deadline) or {}
+            # kendi sürecimiz ve pencereli uygulamalar bütçeyi beklemez (önce görünenler dolsun)
+            st = self._static(pid, key, e["name"], float("inf") if pid == self.own_pid or pid in wins
+                              else deadline) or {}
             io_b = e["io_read"] + e["io_write"]
             row = {"key": f"{pid}:{key[1]:.3f}", "pid": pid, "ppid": e["ppid"], "name": e["name"],
                    "exe": st.get("exe"), "cmd": st.get("cmd"), "user": st.get("user"),

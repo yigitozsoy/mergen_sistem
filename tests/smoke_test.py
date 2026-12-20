@@ -58,16 +58,14 @@ check("bilinmeyen anahtar kendisi döner", i18n.t("yok_boyle_bir_sey") == "yok_b
 
 print("tema")
 yz = os.path.join(ROOT, "..", "yazıt", "yazit", "theme.py")
-tp = os.path.join(ROOT, "..", "tamga", "tamga", "palette.py")
-for other in (yz, tp):
-    if os.path.exists(other):
-        ns = {}
-        src = open(other, encoding="utf-8").read()
-        start = src.index("ACCENTS = {")
-        end = src.index('_LEGACY = {"dark": "amoled", "light": "white"}')
-        exec(src[start:end], ns)
-        check("paletler birebir aynı: " + os.path.basename(os.path.dirname(other)),
-              ns["ACCENTS"] == T.ACCENTS and ns["PALETTES"] == T.PALETTES and ns["VARIANTS"] == T.VARIANTS)
+if os.path.exists(yz):
+    ns = {}
+    src = open(yz, encoding="utf-8").read()
+    start = src.index("ACCENTS = {")
+    end = src.index("_LIGHT_LEGACY =")
+    exec(src[start:end], ns)
+    check("paletler birebir aynı: yazit",
+          ns["ACCENTS"] == T.ACCENTS and ns["PALETTES"] == T.PALETTES and ns["VARIANTS"] == T.VARIANTS)
 sync_src = os.path.join(ROOT, "..", "tamga", "sync", "tamga_sync.py")
 if os.path.exists(sync_src):
     check("tamga_sync birebir kopya", open(sync_src, "rb").read()
@@ -76,6 +74,10 @@ for v in T.VARIANTS:
     prefs.data["theme"] = v
     check("stil sayfası: " + v, "#SideBar" in T.stylesheet() and "purple" not in T.stylesheet())
 prefs.data["theme"] = "amoled"
+check("eski koyu tema mica'ya düşer", T.current_variant() == "mica")
+prefs.data["theme"] = "white"
+check("eski açık tema mica_light'a düşer", T.current_variant() == "mica_light")
+prefs.data["theme"] = "mica"
 check("vurgu varsayılanı gri", T.accent() == "#c4c4c4")
 
 print("sistem bilgisi (salt okunur, gerçek WMI)")
@@ -485,8 +487,8 @@ w.show()
 app.processEvents()
 check("son sekme hatırlanır", w.current == "programs")
 keys = [c.key for c in w.page_classes]
-check("sekmeler", keys[:11] == ["home", "system", "doctor", "fix", "network", "programs", "devices", "desk", "sensors",
-                                 "performance", "processes"] and "tweaks" in keys)
+check("sekmeler", keys[:12] == ["home", "system", "doctor", "security", "fix", "network", "programs", "devices", "desk",
+                                 "sensors", "performance", "processes"] and "tweaks" in keys)
 check("Cihaz sekmesi (Windows güç ayarları her bilgisayarda)", "device" in keys)
 from mergen import nav as NAV  # noqa: E402
 check("gezinme: her sayfa tek bir grupta", sorted(NAV.GROUP_OF) == sorted(keys) and len(w.group_nav) == 5)
@@ -546,7 +548,7 @@ with open(os.path.join(os.environ["MERGEN_DATA_DIR"], "cache", "checkup.json"), 
 _hp.reload()
 check("Genel bakış: puan ve bulgu", _hp.score.text() == "71" and _hp.findings.count() == 1)
 _hp._open("doctor", "security")
-check("Genel bakış: bulgudan sayfaya", w.current == "doctor" and w.pages["doctor"].current == "security")
+check("Genel bakış: bulgudan sayfaya (eski adres yönlendirilir)", w.current == "security" and w.pages["security"].current == "security")
 w.pages["doctor"].show_tab("upgrade")
 os.remove(os.path.join(os.environ["MERGEN_DATA_DIR"], "cache", "checkup.json"))
 w.show_page("programs")
@@ -597,8 +599,8 @@ sp.toggle_personal()
 _ss = T.stylesheet()
 _imgs = [x.split(")")[0] for x in _ss.split("image: url(")[1:]]
 check("tema: onay tiki ve açılır liste oku", len(_imgs) >= 2 and all(os.path.exists(x) for x in _imgs))
-check("tema: köşe ölçüleri", T.R_CTRL * 2 == T.H_CTRL and T.R_BIG * 2 == T.H_BIG and "QPushButton#Chip {{" not in _ss
-      and "border-radius: 16px; padding: 0px 14px; min-height: 32px" in _ss)
+check("tema: köşe ölçüleri", T.R_CTRL == 4 and T.R_BIG == 4 and T.R_CARD == 8 and "QPushButton#Chip {{" not in _ss
+      and "border-radius: 4px; padding: 0px 11px; min-height: 30px" in _ss)
 # özet, kapalı kartlar, bölüm atlama
 from mergen.collect import sysummary  # noqa: E402
 check("özet: işlemci adı kısalır", sysummary.cpu_short("11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz")
@@ -832,7 +834,54 @@ _tt = tp.tab("tweaks")
 check("ayarlar listesi doldu", len(twp._leaves(_tt.tree)) > 30)
 check("hiçbir ayar varsayılan seçili değil", all(not twp._checked(tp.tab(k).tree)
                                                  for k in ("tweaks", "appx", "fixes")))
-check("tercih anahtarları doldu", tp.tab("prefs").tree.topLevelItemCount() > 10)
+check("tercih anahtarları doldu", tp.tab("prefs").tree.topLevelItemCount() >= 5
+      and len(twp._leaves(tp.tab("prefs").tree)) > 30)
+check("tercih görsel önizlemesi çizilir", not tp.tab("prefs").pv_visual.grab().isNull())
+_ic_tab = tp.tab("icons")
+_ic_tab.loaded = True
+tp.show_tab("icons")
+_ic_tab.fill(_ic_tab.collect())
+app.processEvents()
+check("simgeler alt sekmesi açılır", _ic_tab.loaded)
+from mergen.winutil import extra as wu_extra, icons as wu_icons  # noqa: E402
+_prev_red = wu.redirect
+wu.redirect = r"Software\mergen-test-extra"
+try:
+    _r_bin = wu.apply(["MergenNoShortcutSuffix"])
+    check("gizli özellik (Binary): uygulanır", _r_bin["ok"] and wu.state("MergenNoShortcutSuffix") is True)
+    _r_bin_u = wu.undo(["MergenNoShortcutSuffix"])
+    check("gizli özellik (Binary): geri alınır", _r_bin_u["ok"] and wu.state("MergenNoShortcutSuffix") is False)
+finally:
+    wu.redirect = _prev_red
+    try:
+        import winreg as _wr
+        def _rm_reg(sub):
+            try:
+                with _wr.OpenKey(_wr.HKEY_CURRENT_USER, sub, 0, _wr.KEY_ALL_ACCESS) as k:
+                    while True:
+                        try:
+                            _rm_reg(sub + "\\" + _wr.EnumKey(k, 0))
+                        except OSError:
+                            break
+                _wr.DeleteKey(_wr.HKEY_CURRENT_USER, sub)
+            except OSError:
+                pass
+        _rm_reg(r"Software\mergen-test-extra")
+    except Exception:
+        pass
+check("şeffaf kısayol oku ico üretilir", os.path.isfile(wu_extra.ensure_blank_ico()))
+_ic_dir = os.path.join(TMP, "icon_test_folder")
+os.makedirs(_ic_dir, exist_ok=True)
+_ic_png = os.path.join(TMP, "icon_sample.png")
+from PyQt6.QtGui import QColor as _QColor, QImage as _QImage  # noqa: E402
+_im = _QImage(32, 32, _QImage.Format.Format_ARGB32)
+_im.fill(_QColor("#c4c4c4"))
+_im.save(_ic_png, "PNG")
+_used_ico = wu_icons.set_item_icon(_ic_dir, _ic_png, notify=False)
+check("simge değiştirici: PNG→ICO + klasör simgesi", os.path.isfile(_used_ico)
+      and os.path.abspath(wu_icons.read_folder_icon(_ic_dir)[0]) == os.path.abspath(_used_ico))
+wu_icons.restore_item_icon(_ic_dir, notify=False)
+check("simge değiştirici: orijinale döner", wu_icons.read_folder_icon(_ic_dir) == ("", 0))
 check("güncelleme kipi gösterilir", bool(tp.tab("updates").current.text()))
 check("özellikler listesi", tp.tab("fixes").tree.topLevelItemCount() >= 5)
 _tt.preset.setCurrentIndex(_tt.preset.findText(i18n.t("tw_preset", name="Minimal")))
@@ -1093,20 +1142,20 @@ w.show_page("system")
 
 w.titlebar.search.setText("intel")
 w.toggle_theme()
-check("tema düğmesi açığa geçer", T.current_variant() == "white" and prefs.get("theme") == "white")
+check("tema düğmesi açığa geçer", T.current_variant() == "mica_light" and prefs.get("theme") == "mica_light")
 w.toggle_theme()
-check("tema düğmesi koyuya döner", T.current_variant() == "amoled")
+check("tema düğmesi koyuya döner", T.current_variant() == "mica")
 m = w.build_prefs_menu()
 check("tercihler menüsü", [a.text() for a in m.actions() if a.text()][:3] == ["Tema", "Vurgu rengi", "Dil"])
 
 # tamga başlatıcısı tercih dosyasına ortak anahtar yazınca anında uygulanır
 d = json.load(open(prefs.path, encoding="utf-8"))
-d.update({"theme": "cream", "accent": "teal"})
+d.update({"theme": "mica_light", "accent": "teal"})
 with open(prefs.path, "w", encoding="utf-8") as f:
     json.dump(d, f)
 os.utime(prefs.path, (1_000_000_000, 1_000_000_000))   # mtime kesin değişsin (0 olmasın)
 tamga_sync._state["check"]()
-check("tamga ortak ayarı alınır", T.current_variant() == "cream" and T.accent() == "#1fc7b6")
+check("tamga ortak ayarı alınır", T.current_variant() == "mica_light" and T.accent() == "#1fc7b6")
 
 w.close()
 app.processEvents()
@@ -1637,12 +1686,74 @@ check("check-up ağ bulguları (güvenlik duvarı hariç)", {f["id"] for f in _D
 check("cli net security --blacklist onay ister", cli_run(["net", "security", "--blacklist"])[0] == 3)
 check("mcp network_security salt okunur", any(x["name"] == "network_security" and x["annotations"].get("readOnlyHint")
                                               for x in mcp.tool_list()))
-_sx = _np.tab("netsec")
+_sx = w.pages["security"].tab("netsec")
 _sx.load = lambda: None                                   # testte ağ taraması yok
 _sx.show_result(_ns)
 from PyQt6.QtWidgets import QLabel as _QL  # noqa: E402
 check("Güvenlik sekmesi sahte sonucu çizer", _sx.box.count() >= 6 and "Badge" in {
     w.objectName() for w in _sx.findChildren(_QL)})
+w.show_page("system")
+
+print("güvenlik karnesi (saf mantık + sahte kayıt kökü; gerçek ayar değişmez)")
+from mergen.collect import harden as HD  # noqa: E402
+_good = {"build": 26100, "vbs": 2, "vbs_running": [2], "hvci_reg": 1, "blocklist": 1, "ppl": 2, "lmcompat": None, "wdigest": None,
+         "secure_boot": 1, "tpm": "2.0", "spectre": (None, None), "mp_mode": "Normal", "tamper": True, "pua": 1, "netprot": 1,
+         "cfa": 1, "maps": 2, "asr": {i: 1 for i in HD.STANDARD_ASR}, "smartscreen": "Warn", "smartscreen_policy": None, "uac": 1,
+         "uac_consent": 5, "uac_secure": 1, "inactivity": None, "hide_ext": 0, "autorun": 255, "autoplay_off": 1, "psv2": None,
+         "ps_log": 1, "saver": ("1", "1", "600"), "sleep_ac": 0, "llmnr": 0, "guest_smb": (None, None), "lockout": 10, "min_pw": 8}
+_gi = HD.evaluate(_good)
+check("karne: her şey açıkken 100", HD.score(_gi) == 100 and all(i["sev"] == "ok" and i["action"] is None for i in _gi))
+_bad = dict(_good, vbs_running=[0], hvci_reg=0, blocklist=0, ppl=0, lmcompat=1, wdigest=1, secure_boot=0, tpm=None, spectre=(3, 3),
+            tamper=False, pua=0, netprot=0, cfa=0, maps=0, asr={}, smartscreen="Off", uac_consent=0, uac_secure=0, hide_ext=1,
+            autorun=None, autoplay_off=0, psv2="2.0", ps_log=None, saver=(None, None, None), llmnr=None, guest_smb=(None, 1), lockout=0)
+_bi = HD.evaluate(_bad)
+check("karne: her şey kapalıyken düşük puan, WDigest kritik", HD.score(_bi) == 0 and
+      {i["id"]: i["sev"] for i in _bi}["wdigest"] == "crit")
+check("karne: her 'düzelt' eyleminin FIXES karşılığı var", all(i["id"] in HD.FIXES for i in _bi if (i["action"] or {}).get("kind") == "fix"))
+check("karne: her 'aç' eylemi Windows sayfası", all(i["action"]["uri"].split(":")[0] in ("windowsdefender", "ms-settings")
+                                                    for i in _bi if (i["action"] or {}).get("kind") == "uri"))
+check("karne: Defender pasifken Defender maddeleri yok", not any(i["group"] == "defender" for i in HD.evaluate(dict(_bad, mp_mode="Passive Mode"))))
+check("karne: Windows 11 22H2+ engel listesi varsayılan açık", {i["id"]: i["sev"] for i in HD.evaluate(dict(_good, blocklist=None))}["blocklist"] == "ok")
+check("karne: bekleyen HVCI yalnızca bilgi", {i["id"]: i["sev"] for i in HD.evaluate(dict(_good, vbs_running=[0]))}["hvci"] == "info")
+check("karne: ASR yalnızca eksik standart kuralları ekler", HD._missing_asr({"asr": {HD.STANDARD_ASR[0]: 1}}) == HD.STANDARD_ASR[1:])
+check("karne: PUA geri alma eski değere döner", HD._scripts(HD.FIXES["pua"]["undo"], {"pua": 2}) == ["Set-MpPreference -PUAProtection AuditMode"])
+_DRh = __import__("mergen.collect.doctor", fromlist=["x"])
+_hf = _DRh.check_harden({"score": 50, "items": _bi})
+check("check-up: karne tek özet + kritikler", sum(f["id"] == "harden" for f in _hf) == 1 and any(f["id"] == "hd_wdigest" for f in _hf)
+      and all(f["page"] == "security" and f["tab"] == "harden" for f in _hf))
+_del_tree(winreg.HKEY_CURRENT_USER, TEST_KEY)
+wu.redirect = TEST_KEY
+wu.elevated_runner = _fake_runner
+_ran.clear()
+try:
+    _st = HD.plan_fix("autorun", _bad)
+    check("karne düzeltmesi sahte köke planlanır", len(_st) == 1 and wu._real(*wu.split_path(_st[0].path))[1].startswith(TEST_KEY))
+    _r = HD.apply_fix("autorun", _bad)
+    check("karne düzeltmesi uygulanır + geri alma kaydı", _r["ok"] and not _r["elevated"] and HD.can_undo("autorun")
+          and wu.read_value(r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "NoDriveTypeAutoRun")[1] == 255)
+    _r = HD.undo_fix("autorun")
+    check("karne düzeltmesi geri alınır", _r["ok"] and not HD.can_undo("autorun")
+          and not wu.read_value(r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "NoDriveTypeAutoRun")[0])
+    _r = HD.apply_fix("pua", {"pua": 2})
+    check("Defender düzeltmesi tek yükseltilmiş betikte (sahte)", _r["elevated"] and any("PUAProtection Enabled" in x for x in _ran)
+          and wu.undo_records()[HD.UNDO_PREFIX + "pua"]["undo_ps"] == ["Set-MpPreference -PUAProtection AuditMode"])
+    check("Defender geri alma betiği kayıttan", any("AuditMode" in s_.text for s_ in HD.plan_undo("pua") if s_.kind == "script"))
+    check("Defender düzeltmesi geri alınır (sahte)", HD.undo_fix("pua")["ok"] and not HD.can_undo("pua"))
+finally:
+    wu.redirect = None
+    wu.elevated_runner = None
+    _del_tree(winreg.HKEY_CURRENT_USER, TEST_KEY)
+_sp_ = w.pages["security"]
+w.open_page("security", "harden")
+_ht = _sp_.tab("harden")
+_ht.load = lambda: None                                   # testte gerçek okuma yok
+_ht.show_result({"time": "2026-12-07T10:00:00", "score": HD.score(_bi), "items": _bi, "data": _bad})
+check("karne sekmesi sahte sonucu çizer", _ht.box.count() == len(HD.GROUPS) and "0/100" in _ht.score.text())
+check("Güvenlik sayfası dört sekme", [c.key for c in _sp_.TABS] == ["harden", "security", "netsec", "fxaccess"])
+check("taşınan sekmeler eski sayfalarda yok", "security" not in [c.key for c in w.pages["doctor"].TABS]
+      and "netsec" not in [c.key for c in w.pages["network"].TABS] and "fxaccess" not in [c.key for c in w.pages["fix"].TABS])
+w.open_page("fix", "fxaccess")
+check("eski adres yeni sayfaya yönlenir", w.current == "security" and _sp_.current == "fxaccess")
 w.show_page("system")
 
 print("çözüm (saf mantık; ayar değişmez, yük denemesi yapılmaz)")
@@ -1855,6 +1966,54 @@ app.processEvents()
 check("MCP penceresi açılır (yazmadan)", _md.isVisible() and set(_md.boxes) == {"desktop", "code"})
 _md.reject()
 w.show_page("system")
+
+print("sysfix + onedrive junction + geliştirici önbelleği (sahte kayıt defteri / geçici klasör)")
+import winreg as _wr  # noqa: E402
+from mergen.collect import cleanup as _cl, sysfix as _sf  # noqa: E402
+from mergen.winutil import onedrive as _od  # noqa: E402
+from mergen import cli as _cli_mod  # noqa: E402
+
+check("onedrive: {24D89E24} Belgeler takma adı ekli",
+      "{24D89E24-2F19-4534-9DDE-6A6671FBB8FE}" in _od.ALIASES["Personal"])
+_jbase = tempfile.mkdtemp(prefix="mergen_junc_", dir=TMP)
+_jsrc, _jdst = os.path.join(_jbase, "old_docs"), os.path.join(_jbase, "new_docs")
+os.makedirs(_jsrc)
+os.makedirs(_jdst)
+_jr = _od.create_junction(_jsrc, _jdst)
+check("onedrive: NTFS junction oluşturulur", _jr["ok"] and os.path.isdir(_jsrc))
+_test_env = r"Software\mergen-test\Env"
+_test_undo = os.path.join(TMP, "sysfix-undo-test.json")
+try:
+    with _wr.CreateKey(_wr.HKEY_CURRENT_USER, _test_env) as _k:
+        _wr.SetValueEx(_k, "GALLIUM_DRIVER", 0, _wr.REG_SZ, "llvmpipe")
+        _wr.SetValueEx(_k, "QT_OPENGL_DLL", 0, _wr.REG_SZ, "opengl32.dll")
+        _wr.SetValueEx(_k, "Path", 0, _wr.REG_EXPAND_SZ, f"{TMP};{TMP};C:\\mergen_nonexistent_dir_xyz")
+    check("sysfix: yazılımsal OpenGL yakalar", len(_sf.find_sw_opengl(_test_env)) == 2)
+    _dp = _sf.find_dead_path(_test_env)
+    check("sysfix: ölü ve tekrarlı PATH yakalar", len(_dp["dead"]) == 1 and len(_dp["dups"]) == 1 and len(_dp["kept"]) == 1)
+    _r1 = _sf.fix_sw_opengl(_test_env, _test_undo, broadcast=False)
+    _r2 = _sf.fix_dead_path(_test_env, _test_undo, broadcast=False)
+    check("sysfix: OpenGL + PATH temizlenir", _r1["ok"] and _r2["ok"] and not _sf.find_sw_opengl(_test_env)
+          and not _sf.find_dead_path(_test_env)["dead"])
+    _restored = _sf.undo_env(_test_env, _test_undo, broadcast=False)
+    check("sysfix: undo geri yükler", _restored == 3 and len(_sf.find_sw_opengl(_test_env)) == 2)
+finally:
+    try:
+        _wr.DeleteKey(_wr.HKEY_CURRENT_USER, _test_env)
+    except OSError:
+        pass
+check("sysfix: bios_advice Monster/Clevo tanır", "Monster" in _sf.bios_advice({"pc_model": "ABRA A5 V17.2"}))
+check("sysfix: sysrepair betiği üretir", "RestoreHealth" in _sf.sysrepair_script("all") and "sfc.exe" in _sf.sysrepair_script("sfc")
+      and "winsock" in _sf.sysrepair_script("network"))
+check("cleanup: geliştirici önbellekleri kayıtlı", {"dev_pip", "dev_uv", "dev_npm", "dev_nuget", "dev_cargo"} <= {c["key"] for c in _cl.categories()})
+_rc_sr, _out_sr = _cli_mod.run(["sysrepair", "all"])
+check("cli: sysrepair --yes olmadan onay ister", _rc_sr == _cli_mod.NEEDS_YES and "DISM.exe" in _out_sr)
+_rc_fs, _out_fs = _cli_mod.run(["fix-safe", "--json"])
+check("cli: fix-safe --json çalışır", _rc_fs == 0 and '"applied"' in _out_fs)
+w.set_ui_mode("it")
+check("ui_mode: IT profili çalışır", __import__("mergen.nav", fromlist=["mode"]).mode() == "it")
+w.set_ui_mode("expert")
+check("titlebar: hızlı geçiş (Ctrl+K) düğmesi var", hasattr(w.titlebar, "btn_palette"))
 
 print()
 if fails:

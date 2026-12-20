@@ -9,10 +9,11 @@ yükseltilmiş PowerShell'de çalışır, çıktı alttaki günlükte canlı gö
 import os
 import threading
 
-from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget,
-                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QFileInfo, QObject, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+                             QFileIconProvider, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+                             QPushButton, QScrollArea, QSplitter, QStackedWidget, QTreeWidget, QTreeWidgetItem,
+                             QVBoxLayout, QWidget)
 
 from ..config import log_error, prefs
 from .. import actions as uiact
@@ -230,15 +231,82 @@ class TweaksTab(SubTab):
         self.btn_apply = _pill(t("tw_apply_selected"), self.apply)
         bar.addWidget(self.btn_apply)
         self.v.addLayout(bar)
-        self.tree = _tree([t("col_name"), t("col_state"), t("col_desc")], [330, 130, 400])
-        self.tree.itemChanged.connect(lambda *_: self._count())
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        self.tree = _tree([t("col_name"), t("col_state")], [360, 140])
+        self.tree.setIconSize(QSize(20, 20))
+        self.tree.itemChanged.connect(self._on_item_changed)
+        self.tree.currentItemChanged.connect(self._selected)
         self.tree.itemDoubleClicked.connect(lambda it, _c: self.details(it))
         self.tree.customContextMenuRequested.connect(self._menu)
-        self.v.addWidget(self.tree, 1)
+        split.addWidget(self.tree)
+
+        # Sağda logo + açıklama + ne değişecek önizleme kartı
+        card = QFrame()
+        card.setObjectName("Card")
+        card.setMinimumWidth(330)
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(14, 14, 14, 14)
+        cv.setSpacing(10)
+
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        self.pv_logo = QLabel()
+        self.pv_logo.setFixedSize(44, 44)
+        self.pv_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        top.addWidget(self.pv_logo)
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        self.pv_title = _head(t("tw_pick_hint"))
+        self.pv_title.setWordWrap(True)
+        self.pv_badge = _secondary("")
+        title_col.addWidget(self.pv_title)
+        title_col.addWidget(self.pv_badge)
+        top.addLayout(title_col, 1)
+        cv.addLayout(top)
+
+        self.pv_desc = QLabel(t("tw_pick_desc"))
+        self.pv_desc.setWordWrap(True)
+        cv.addWidget(self.pv_desc)
+
+        self.pv_changes_lbl = _secondary(t("tw_changes_head"))
+        cv.addWidget(self.pv_changes_lbl)
+        self.pv_steps = QPlainTextEdit()
+        self.pv_steps.setReadOnly(True)
+        self.pv_steps.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.pv_steps.setMaximumHeight(170)
+        f_mono = self.pv_steps.font()
+        f_mono.setFamily("Consolas")
+        f_mono.setPointSizeF(8.5)
+        self.pv_steps.setFont(f_mono)
+        cv.addWidget(self.pv_steps, 1)
+
+        act = QHBoxLayout()
+        self.pv_sel_btn = _pill(t("tw_select_btn"), self._toggle_select)
+        self.pv_sel_btn.setVisible(False)
+        self.pv_det_btn = _pill(t("tw_details"), self._show_cur_details)
+        self.pv_det_btn.setVisible(False)
+        act.addWidget(self.pv_sel_btn)
+        act.addWidget(self.pv_det_btn)
+        act.addStretch(1)
+        cv.addLayout(act)
+
+        split.addWidget(card)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([540, 370])
+        self.v.addWidget(split, 1)
+
         self.preset.activated.connect(self._preset)
+        self._rows = {}
+        self._cur_id = None
 
     def collect(self):
-        from ..winutil import engine
+        from ..winutil import engine, extra
+        from ..i18n import lang as cur_lang
+        lg = cur_lang()
         rows = []
         recs = engine.undo_records()
         for tw in engine.tweaks():
@@ -248,16 +316,19 @@ class TweaksTab(SubTab):
                 st = engine.state(tw)
             except Exception:
                 st = None
-            rows.append((tw, st, tw.id in recs))
+            brand, risk, name, desc = extra.tweak_meta(tw, lg)
+            rows.append((tw, st, tw.id in recs, brand, risk, name, desc))
         return rows, {k: v for k, v in engine.presets().items() if k != "AppxDefault"}
 
     def fill(self, data):
+        from ..widgets.brand_icons import brand_icon
         rows, presets = data
         if self.preset.count() == 1:
             for k in presets:
                 self.preset.addItem(t("tw_preset", name=k), presets[k])
         self.tree.blockSignals(True)
         self.tree.clear()
+        self._rows = {}
         groups = {}
         for g in self.GROUPS:
             gi = QTreeWidgetItem([t("tw_group_" + g)])
@@ -266,11 +337,12 @@ class TweaksTab(SubTab):
             gi.setFont(0, f)
             gi.setFlags(Qt.ItemFlag.ItemIsEnabled)
             groups[g] = gi
-        for tw, st, saved in rows:
-            it = QTreeWidgetItem([tw.name, _state_text(st) + (" · " + t("tw_saved") if saved else ""),
-                                  tw.desc.replace("\n", " ")])
+        first_leaf = None
+        for tw, st, saved, brand, risk, name, desc in rows:
+            it = QTreeWidgetItem([name, _state_text(st) + (" · " + t("tw_saved") if saved else "")])
             it.setData(0, IdRole, tw.id)
-            it.setToolTip(2, tw.desc)
+            it.setIcon(0, brand_icon(brand, 20))
+            it.setToolTip(0, desc)
             flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable
             if tw.blocked:
                 flags &= ~Qt.ItemFlag.ItemIsUserCheckable
@@ -279,6 +351,9 @@ class TweaksTab(SubTab):
             it.setFlags(flags)
             it.setCheckState(0, Qt.CheckState.Unchecked)
             groups.get(tw.group, groups["other"]).addChild(it)
+            self._rows[tw.id] = (tw, st, saved, brand, risk, name, desc, it)
+            if first_leaf is None:
+                first_leaf = it
         for g, gi in groups.items():
             if gi.childCount():
                 self.tree.addTopLevelItem(gi)
@@ -286,6 +361,68 @@ class TweaksTab(SubTab):
         self.tree.blockSignals(False)
         self.set_filter(self.page.filter_text)
         self._count()
+        target_it = (self._rows.get(self._cur_id)[7] if self._cur_id in self._rows else None) or first_leaf
+        if target_it is not None:
+            self.tree.setCurrentItem(target_it)
+            self._show_preview(target_it.data(0, IdRole))
+
+    def _on_item_changed(self, it, _col=0):
+        self._count()
+        if it and it.data(0, IdRole) == self._cur_id:
+            self._update_sel_btn()
+
+    def _selected(self, cur, _prev=None):
+        tid = cur.data(0, IdRole) if cur else None
+        if tid:
+            self._show_preview(tid)
+
+    def _show_preview(self, tid):
+        from ..widgets.brand_icons import brand_pixmap
+        from ..winutil import engine
+        info = self._rows.get(tid)
+        if not info:
+            return
+        tw, st, saved, brand, risk, name, desc, it = info
+        self._cur_id = tid
+        self.pv_logo.setPixmap(brand_pixmap(brand, 44))
+        self.pv_title.setText(name)
+        risk_lbl = t("tw_risk_" + risk)
+        st_lbl = t("tw_blocked") if tw.blocked else (_state_text(st) + (" · " + t("tw_saved") if saved else ""))
+        self.pv_badge.setText(f"{risk_lbl} · {st_lbl}")
+        self.pv_desc.setText(t(tw.blocked) if tw.blocked else desc)
+        try:
+            lines = step_lines(engine.plan(tw))
+        except Exception as e:
+            lines = [str(e)]
+        self.pv_steps.setPlainText("\n".join(lines) if lines else t("tw_no_changes"))
+        self.pv_det_btn.setVisible(True)
+        self._update_sel_btn()
+
+    def _update_sel_btn(self):
+        info = self._rows.get(self._cur_id)
+        if not info:
+            self.pv_sel_btn.setVisible(False)
+            return
+        tw, *_rest, it = info
+        can = bool(it.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        self.pv_sel_btn.setVisible(can)
+        if can:
+            chk = it.checkState(0) == Qt.CheckState.Checked
+            self.pv_sel_btn.setText(t("tw_deselect_btn") if chk else t("tw_select_btn"))
+
+    def _toggle_select(self):
+        info = self._rows.get(self._cur_id)
+        if not info:
+            return
+        it = info[7]
+        if it.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+            chk = it.checkState(0) == Qt.CheckState.Checked
+            it.setCheckState(0, Qt.CheckState.Unchecked if chk else Qt.CheckState.Checked)
+
+    def _show_cur_details(self):
+        info = self._rows.get(self._cur_id)
+        if info:
+            self.details(info[7])
 
     def _count(self):
         n = len(_checked(self.tree))
@@ -358,20 +495,89 @@ class TweaksTab(SubTab):
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
 
-# ------------------------------------------------------------------------------------------------ tercihler
+# ------------------------------------------------------------------------------------------------ tercihler (WinUtil + gizli özellikler)
 class PrefsTab(SubTab):
     key = "prefs"
 
     def build(self):
-        self.v.addWidget(_secondary(t("tw_prefs_hint")))
-        self.tree = _tree([t("col_name"), t("col_state"), t("col_desc")], [330, 170, 420])
-        self.tree.setRootIsDecorated(False)
+        from ..widgets.tweak_preview import VisualPreview
+
+        bar = QHBoxLayout()
+        bar.addWidget(_secondary(t("tw_prefs_hint"), wrap=False), 1)
+        bar.addWidget(_pill(t("tw_fast_profile"), self._fast_profile, tip=t("tw_fast_profile_tip")))
+        bar.addWidget(_pill(t("tw_god_mode"), self._god_mode, tip=t("tw_god_mode_tip")))
+        bar.addWidget(_pill(t("refresh"), self.load))
+        self.v.addLayout(bar)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        self.tree = _tree([t("col_name"), t("col_state")], [340, 120])
+        self.tree.setIconSize(QSize(20, 20))
         self.tree.itemChanged.connect(self._changed)
-        self.v.addWidget(self.tree, 1)
+        self.tree.currentItemChanged.connect(self._selected)
+        split.addWidget(self.tree)
+
+        # Sağda görselli açıklama kartı
+        card = QFrame()
+        card.setObjectName("Card")
+        card.setMinimumWidth(330)
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(14, 14, 14, 14)
+        cv.setSpacing(10)
+
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(10)
+        self.pv_logo = QLabel()
+        self.pv_logo.setFixedSize(28, 28)
+        self.pv_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hdr_row.addWidget(self.pv_logo)
+        self.pv_title = _head(t("tw_pick_hint"))
+        self.pv_title.setWordWrap(True)
+        hdr_row.addWidget(self.pv_title, 1)
+        cv.addLayout(hdr_row)
+
+        self.pv_visual = VisualPreview()
+        cv.addWidget(self.pv_visual)
+
+        self.pv_desc = QLabel(t("tw_pick_desc"))
+        self.pv_desc.setWordWrap(True)
+        cv.addWidget(self.pv_desc)
+
+        self.pv_meta = _secondary("")
+        cv.addWidget(self.pv_meta)
+
+        self.pv_reg = _secondary("")
+        f_mono = self.pv_reg.font()
+        f_mono.setFamily("Consolas")
+        f_mono.setPointSizeF(8.5)
+        self.pv_reg.setFont(f_mono)
+        cv.addWidget(self.pv_reg)
+
+        cv.addStretch(1)
+
+        act = QHBoxLayout()
+        self.pv_state_lbl = _secondary("", wrap=False)
+        act.addWidget(self.pv_state_lbl, 1)
+        self.pv_toggle_btn = _pill(t("tw_apply"), self._toggle_current)
+        self.pv_toggle_btn.setVisible(False)
+        act.addWidget(self.pv_toggle_btn)
+        cv.addLayout(act)
+
+        split.addWidget(card)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([540, 370])
+        self.v.addWidget(split, 1)
+
         self._busy = False
+        self._rows = {}
+        self._cur_id = None
 
     def collect(self):
-        from ..winutil import engine
+        from ..winutil import engine, extra
+        from ..i18n import lang as cur_lang
+        lg = cur_lang()
         out = []
         for tw in engine.tweaks():
             if tw.kind not in ("toggle", "combo") or tw.action:
@@ -380,45 +586,128 @@ class PrefsTab(SubTab):
                 st = engine.state(tw)
             except Exception:
                 st = None
-            out.append((tw, st))
+            grp, vis, name, desc = extra.pref_meta(tw, lg)
+            out.append((tw, st, grp, vis, name, desc))
         return out
 
     def fill(self, rows):
+        from ..winutil import extra
         self._busy = True
         self.tree.clear()
-        for tw, st in rows:
-            it = QTreeWidgetItem([tw.name, "", tw.desc.replace("\n", " ")])
-            it.setData(0, IdRole, tw.id)
-            it.setToolTip(2, tw.desc)
-            self.tree.addTopLevelItem(it)
-            if tw.kind == "toggle":
-                it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
-                it.setCheckState(1, Qt.CheckState.Checked if st else Qt.CheckState.Unchecked)
-                it.setText(1, t("on") if st else t("off"))
-            else:
-                cb = QComboBox()
-                cb.setFixedHeight(22)
-                cb.addItems(tw.combo_items)
-                cb.setCurrentIndex(tw.combo_items.index(st) if st in tw.combo_items else -1)
-                cb.activated.connect(lambda _i, tid=tw.id, c=cb: self._combo(tid, c.currentText()))
-                self.tree.setItemWidget(it, 1, cb)
+        self._rows = {}
+        groups = {}
+        by_group = {g: [] for g in extra.PREF_GROUPS}
+        for row in rows:
+            by_group.setdefault(row[2], []).append(row)
+
+        first_leaf = None
+        for g in list(extra.PREF_GROUPS) + [k for k in by_group if k not in extra.PREF_GROUPS]:
+            items = by_group.get(g) or []
+            if not items:
+                continue
+            gi = groups[g] = QTreeWidgetItem([t("tw_pgrp_" + g)])
+            gi.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            f = gi.font(0)
+            f.setBold(True)
+            gi.setFont(0, f)
+            self.tree.addTopLevelItem(gi)
+            gi.setExpanded(True)
+            for tw, st, grp, vis, name, desc in items:
+                from ..widgets.brand_icons import brand_icon
+                it = QTreeWidgetItem([name, ""])
+                it.setData(0, IdRole, tw.id)
+                it.setIcon(0, brand_icon(extra.pref_brand(tw.id), 20))
+                it.setToolTip(0, desc)
+                gi.addChild(it)
+                self._rows[tw.id] = (tw, st, grp, vis, name, desc, it)
+                if first_leaf is None:
+                    first_leaf = it
+                if tw.kind == "toggle":
+                    it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+                    it.setCheckState(1, Qt.CheckState.Checked if st else Qt.CheckState.Unchecked)
+                    it.setText(1, t("on") if st else t("off"))
+                else:
+                    cb = QComboBox()
+                    cb.setFixedHeight(22)
+                    cb.addItems(tw.combo_items)
+                    cb.setCurrentIndex(tw.combo_items.index(st) if st in tw.combo_items else -1)
+                    cb.activated.connect(lambda _i, tid=tw.id, c=cb: self._combo(tid, c.currentText()))
+                    self.tree.setItemWidget(it, 1, cb)
         self._busy = False
         self.set_filter(self.page.filter_text)
+        target_it = (self._rows.get(self._cur_id)[6] if self._cur_id in self._rows else None) or first_leaf
+        if target_it is not None:
+            self.tree.setCurrentItem(target_it)
+            self._show_preview(target_it.data(0, IdRole))
+
+    def _selected(self, cur, _prev=None):
+        tid = cur.data(0, IdRole) if cur else None
+        if tid:
+            self._show_preview(tid)
+
+    def _show_preview(self, tid):
+        from ..widgets.brand_icons import brand_pixmap
+        from ..winutil import engine, extra
+        info = self._rows.get(tid)
+        if not info:
+            return
+        tw, st, _grp, vis, name, desc, _it = info
+        self._cur_id = tid
+        self.pv_logo.setPixmap(brand_pixmap(extra.pref_brand(tid), 28))
+        self.pv_title.setText(name)
+        self.pv_visual.set_visual(vis, st if tw.kind == "toggle" else None)
+        self.pv_desc.setText(desc)
+
+        notes = []
+        if any(engine.needs_admin_reg(r["Path"]) for r in tw.registry):
+            notes.append(t("tw_note_admin"))
+        if any("restart" in s.lower() for s in tw.invoke):
+            notes.append(t("tw_note_explorer_restart"))
+        elif tw.invoke:
+            notes.append(t("tw_note_explorer_refresh"))
+        self.pv_meta.setText(" · ".join(notes))
+
+        reg_lines = [engine.display_path(r["Path"]) + "\\" + r["Name"] for r in (tw.registry + tw.combo_registry)[:2]]
+        self.pv_reg.setText("\n".join(reg_lines))
+
+        if tw.kind == "toggle":
+            self.pv_state_lbl.setText(t("col_state") + ": " + (t("on") if st else t("off")))
+            self.pv_toggle_btn.setText(t("tw_turn_off") if st else t("tw_turn_on"))
+            self.pv_toggle_btn.setVisible(True)
+        else:
+            self.pv_state_lbl.setText(t("col_state") + ": " + str(st or "—"))
+            self.pv_toggle_btn.setVisible(False)
+
+    def _toggle_current(self):
+        if not self._cur_id or self._cur_id not in self._rows:
+            return
+        tw, st, *_ = self._rows[self._cur_id]
+        if tw.kind != "toggle":
+            return
+        self._apply_toggle(tw.id, not bool(st))
+
+    def _apply_toggle(self, tid, on):
+        from ..winutil import engine
+        tw = engine.tweak(tid)
+        info = self._rows.get(tid)
+        title = info[4] if info else tw.name
+        steps = engine.plan(tw, undo=not on)
+        fn = (lambda rp: engine.apply([tid], restore_point=rp)) if on else (lambda rp: engine.undo([tid]))
+        self.page.run_steps(title, t("tw_toggle_intro", name=title, state=t("on") if on else t("off")), steps,
+                            fn, after=self.load, restore=False)
 
     def _changed(self, it, col):
         if self._busy or col != 1:
             return
-        from ..winutil import engine
         tid = it.data(0, IdRole)
+        if not tid:
+            return
         on = it.checkState(1) == Qt.CheckState.Checked
         self._busy = True
         it.setCheckState(1, Qt.CheckState.Unchecked if on else Qt.CheckState.Checked)   # onaydan sonra yenilenir
         self._busy = False
-        tw = engine.tweak(tid)
-        steps = engine.plan(tw, undo=not on)
-        fn = (lambda rp: engine.apply([tid], restore_point=rp)) if on else (lambda rp: engine.undo([tid]))
-        self.page.run_steps(tw.name, t("tw_toggle_intro", name=tw.name, state=t("on") if on else t("off")), steps,
-                            fn, after=self.load, restore=False)
+        self._show_preview(tid)
+        self._apply_toggle(tid, on)
 
     def _combo(self, tid, option):
         from ..winutil import engine
@@ -428,8 +717,233 @@ class PrefsTab(SubTab):
         except ValueError as e:
             self.page.log(str(e))
             return
-        self.page.run_steps(tw.name, t("tw_toggle_intro", name=tw.name, state=option), steps,
+        info = self._rows.get(tid)
+        title = info[4] if info else tw.name
+        self.page.run_steps(title, t("tw_toggle_intro", name=title, state=option), steps,
                             lambda rp: engine.apply([tid], {tid: option}), after=self.load, restore=False)
+
+    def _fast_profile(self):
+        from ..winutil import engine, extra
+        ids = extra.FAST_PROFILE_IDS
+        steps = [s for tid in ids for s in engine.plan(tid)]
+        self.page.run_steps(t("tw_fast_profile"), t("tw_fast_profile_intro"), steps,
+                            lambda rp: engine.apply(ids, restore_point=rp), after=self.load, restore=False)
+
+    def _god_mode(self):
+        from ..winutil import icons as ic
+        try:
+            ic.open_god_mode()
+            self.page.log(t("tw_god_mode_opened"))
+        except OSError as e:
+            self.page.log("✗ " + str(e))
+
+
+# ------------------------------------------------------------------------------------------------ hızlı simge değiştirici
+class _IconDropZone(QFrame):
+    """Kısayol (.lnk), klasör ya da simge/resim dosyasını sürükle-bırak kabul eden kart."""
+    dropped = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls():
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        urls = ev.mimeData().urls()
+        if urls:
+            p = urls[0].toLocalFile()
+            if p:
+                self.dropped.emit(p)
+
+
+class IconsTab(SubTab):
+    key = "icons"
+
+    def build(self):
+        self.folder = None
+        self.items = {}
+        self.cur_item = None
+        self._provider = QFileIconProvider()
+
+        bar = QHBoxLayout()
+        self.lbl_folder = _secondary("", wrap=False)
+        bar.addWidget(self.lbl_folder, 1)
+        bar.addWidget(_pill(t("ic_pick_folder"), self._pick_folder))
+        bar.addWidget(_pill(t("refresh"), self.load))
+        bar.addWidget(_pill(t("ic_cache_soft"), lambda: self._rebuild_cache(False), tip=t("ic_cache_soft_tip")))
+        bar.addWidget(_pill(t("ic_cache_hard"), lambda: self._rebuild_cache(True), tip=t("ic_cache_hard_tip")))
+        self.v.addLayout(bar)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        self.tree = _tree([t("col_name"), t("ic_col_kind"), t("ic_col_icon")], [240, 85, 220])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setIconSize(QSize(22, 22))
+        self.tree.currentItemChanged.connect(self._selected)
+        split.addWidget(self.tree)
+
+        card = _IconDropZone()
+        card.setObjectName("Card")
+        card.setMinimumWidth(320)
+        card.dropped.connect(self._on_drop)
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(16, 16, 16, 16)
+        cv.setSpacing(10)
+
+        head_row = QHBoxLayout()
+        self.pv_icon = QLabel()
+        self.pv_icon.setFixedSize(64, 64)
+        self.pv_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        head_row.addWidget(self.pv_icon)
+        meta_col = QVBoxLayout()
+        self.pv_name = _head(t("ic_pick_item"))
+        self.pv_name.setWordWrap(True)
+        self.pv_kind = _secondary("")
+        meta_col.addWidget(self.pv_name)
+        meta_col.addWidget(self.pv_kind)
+        meta_col.addStretch(1)
+        head_row.addLayout(meta_col, 1)
+        cv.addLayout(head_row)
+
+        self.pv_target = _secondary("")
+        cv.addWidget(self.pv_target)
+
+        self.pv_hint = _secondary(t("ic_drop_hint"))
+        cv.addWidget(self.pv_hint)
+
+        cv.addStretch(1)
+
+        btns = QHBoxLayout()
+        self.btn_choose = _pill(t("ic_change_btn"), self._choose_icon)
+        self.btn_choose.setEnabled(False)
+        self.btn_restore = _pill(t("ic_restore_btn"), self._restore_icon)
+        self.btn_restore.setEnabled(False)
+        btns.addWidget(self.btn_choose)
+        btns.addWidget(self.btn_restore)
+        btns.addStretch(1)
+        cv.addLayout(btns)
+
+        split.addWidget(card)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([540, 360])
+        self.v.addWidget(split, 1)
+
+    def collect(self):
+        from ..winutil import icons as ic
+        folder = self.folder or ic.user_desktop()
+        return folder, ic.scan_desktop(folder)
+
+    def fill(self, data):
+        folder, rows = data
+        self.folder = folder
+        self.lbl_folder.setText(t("ic_folder_lbl", path=folder))
+        self.tree.clear()
+        self.items = {}
+        first = None
+        for it in rows:
+            kind_lbl = t("ic_kind_lnk") if it["kind"] == "lnk" else t("ic_kind_dir")
+            ico_short = os.path.basename(it["icon_path"]) if it["icon_path"] else "—"
+            row = QTreeWidgetItem([it["name"], kind_lbl, ico_short])
+            row.setData(0, IdRole, it["path"])
+            row.setIcon(0, self._provider.icon(QFileInfo(it["path"])))
+            row.setToolTip(2, it["icon_path"] or "")
+            self.tree.addTopLevelItem(row)
+            self.items[it["path"]] = it
+            if first is None:
+                first = row
+        self.set_filter(self.page.filter_text)
+        keep = self.cur_item["path"] if self.cur_item else None
+        if keep and keep in self.items:
+            for r in _leaves(self.tree):
+                if r.data(0, IdRole) == keep:
+                    self.tree.setCurrentItem(r)
+                    self._show_item(self.items[keep])
+                    return
+        if first is not None:
+            self.tree.setCurrentItem(first)
+            self._show_item(self.items[first.data(0, IdRole)])
+
+    def _selected(self, cur, _prev=None):
+        if not cur:
+            return
+        it = self.items.get(cur.data(0, IdRole))
+        if it:
+            self._show_item(it)
+
+    def _show_item(self, it):
+        from ..winutil import icons as ic
+        self.cur_item = it
+        self.pv_name.setText(it["name"])
+        kind_lbl = t("ic_kind_lnk") if it["kind"] == "lnk" else t("ic_kind_dir")
+        self.pv_kind.setText(kind_lbl + (" · " + os.path.basename(it["icon_path"]) if it["icon_path"] else ""))
+        self.pv_target.setText(it["path"])
+        ico = self._provider.icon(QFileInfo(it["path"]))
+        self.pv_icon.setPixmap(ico.pixmap(QSize(56, 56)))
+        self.btn_choose.setEnabled(bool(it.get("writable", True)))
+        self.btn_restore.setEnabled(ic.has_undo(it["path"]))
+
+    def _pick_folder(self):
+        d = QFileDialog.getExistingDirectory(self, t("ic_pick_folder"), self.folder or "")
+        if d:
+            self.folder = d
+            self.load()
+
+    def _choose_icon(self):
+        if not self.cur_item:
+            return
+        filt = t("ic_file_filter")
+        src, _ = QFileDialog.getOpenFileName(self, t("ic_change_btn"), "", filt)
+        if src:
+            self._apply_icon(self.cur_item["path"], src)
+
+    def _on_drop(self, path):
+        from ..winutil import icons as ic
+        ext = os.path.splitext(path)[1].lower()
+        # Eğer bırakılan şey bir resim/ico ise ve seçili öğe varsa doğrudan uygula
+        if os.path.isfile(path) and ext in (ic.IMAGE_EXTS | ic.ICON_EXTS):
+            if self.cur_item:
+                self._apply_icon(self.cur_item["path"], path)
+            return
+        # Değilse hedef kısayol/klasör olarak aç
+        info = ic.inspect_item(path)
+        if info:
+            self.items[info["path"]] = info
+            self._show_item(info)
+
+    def _apply_icon(self, item_path, icon_source):
+        from ..winutil import icons as ic
+        try:
+            used = ic.set_item_icon(item_path, icon_source)
+            self.page.log(t("ic_applied", name=os.path.basename(item_path), ico=os.path.basename(used)))
+            self.load()
+        except Exception as e:
+            self.page.log("✗ " + str(e))
+
+    def _restore_icon(self):
+        if not self.cur_item:
+            return
+        from ..winutil import icons as ic
+        try:
+            ic.restore_item_icon(self.cur_item["path"])
+            self.page.log(t("ic_restored", name=self.cur_item["name"]))
+            self.load()
+        except Exception as e:
+            self.page.log("✗ " + str(e))
+
+    def _rebuild_cache(self, hard):
+        from ..winutil import icons as ic
+        if hard and not actions_confirm(self, t("ic_cache_hard"), t("ic_cache_hard_q")):
+            return
+        try:
+            res = ic.rebuild_icon_cache(hard=hard)
+            self.page.log(t("ic_cache_done", n=res.get("removed", 0)))
+        except Exception as e:
+            self.page.log("✗ " + str(e))
 
 
 # ------------------------------------------------------------------------------------------------ sağ tık menüsü
@@ -437,6 +951,8 @@ class ContextTab(SubTab):
     key = "context"
 
     def build(self):
+        from ..widgets.tweak_preview import ContextMenuPreview
+
         bar = QHBoxLayout()
         self.cb_classic = QCheckBox(t("ctx_classic"))
         self.cb_classic.setToolTip(t("ctx_classic_tip"))
@@ -451,9 +967,32 @@ class ContextTab(SubTab):
         bar.addWidget(self.btn_apply)
         self.v.addLayout(bar)
         self.v.addWidget(_secondary(t("ctx_hint")))
-        self.tree = _tree([t("col_name"), t("col_state"), t("ctx_col_command")], [340, 110, 480])
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        self.tree = _tree([t("col_name"), t("col_state"), t("ctx_col_command")], [260, 100, 260])
         self.tree.itemChanged.connect(self._changed)
-        self.v.addWidget(self.tree, 1)
+        self.tree.currentItemChanged.connect(lambda *_: self._refresh_preview())
+        split.addWidget(self.tree)
+
+        card = QFrame()
+        card.setObjectName("Card")
+        card.setMinimumWidth(310)
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(14, 14, 14, 14)
+        cv.setSpacing(8)
+        cv.addWidget(_head(t("ctx_preview_title")))
+        self.preview = ContextMenuPreview()
+        cv.addWidget(self.preview, 1)
+        self.pv_note = _secondary(t("ctx_preview_hint"))
+        cv.addWidget(self.pv_note)
+        split.addWidget(card)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([560, 340])
+        self.v.addWidget(split, 1)
+
         self.items = {}
         self._busy = False
 
@@ -472,7 +1011,8 @@ class ContextTab(SubTab):
             gi = groups.get(it["loc_key"])
             if gi is None:
                 gi = groups[it["loc_key"]] = QTreeWidgetItem([t(it["loc_key"])])
-                gi.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                gi.setData(0, IdRole, "grp:" + it["loc_key"])
+                gi.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 f = gi.font(0)
                 f.setBold(True)
                 gi.setFont(0, f)
@@ -490,6 +1030,37 @@ class ContextTab(SubTab):
         self._busy = False
         self.set_filter(self.page.filter_text)
         self._count()
+        self._refresh_preview()
+
+    def _refresh_preview(self):
+        cur = self.tree.currentItem()
+        sel_id = None
+        loc_key = None
+        if cur:
+            val = cur.data(0, IdRole)
+            if isinstance(val, str) and val.startswith("grp:"):
+                loc_key = val[4:]
+            elif val in self.items:
+                sel_id = val
+                loc_key = self.items[val]["loc_key"]
+        if not loc_key and self.items:
+            loc_key = next(iter(self.items.values()))["loc_key"]
+
+        # Seçili konumdaki tüm öğelerin ANLIK tik durumunu topla
+        preview_items = []
+        for row in _leaves(self.tree):
+            it = self.items.get(row.data(0, IdRole))
+            if not it or it["loc_key"] != loc_key:
+                continue
+            on = row.checkState(1) == Qt.CheckState.Checked
+            preview_items.append({
+                "id": it["id"],
+                "label": it["label"] or it["name"],
+                "enabled": on,
+                "changed": on != it["enabled"],
+            })
+        loc_lbl = t(loc_key) if loc_key else ""
+        self.preview.set_menu(loc_lbl, preview_items, classic=self.cb_classic.isChecked(), selected_id=sel_id)
 
     def _pending(self):
         out = []
@@ -519,6 +1090,7 @@ class ContextTab(SubTab):
         row.setText(1, t("ctx_shown") if on else t("ctx_hidden"))
         self._busy = False
         self._count()
+        self._refresh_preview()
 
     def apply(self):
         from ..winutil import contextmenu
@@ -547,6 +1119,7 @@ class ContextTab(SubTab):
             self.page.log(str(e))
             return
         self.cb_classic.setChecked(contextmenu.classic_menu())
+        self._refresh_preview()
         self.page.log(t("ctx_classic") + ": " + (t("on") if on else t("off")))
         if actions_confirm(self, t("ctx_restart_explorer"), t("ctx_restart_q")):
             contextmenu.restart_explorer()
@@ -674,6 +1247,7 @@ class AppxTab(SubTab):
         bar.addWidget(_pill(t("tw_remove_selected"), self.remove))
         self.v.addLayout(bar)
         self.tree = _tree([t("col_name"), t("col_state"), t("tw_col_package")], [300, 120, 380])
+        self.tree.setIconSize(QSize(20, 20))
         self.tree.setRootIsDecorated(False)
         self.tree.customContextMenuRequested.connect(self._menu)
         self.v.addWidget(self.tree, 1)
@@ -683,12 +1257,14 @@ class AppxTab(SubTab):
         return actions.appx_list()
 
     def fill(self, rows):
+        from ..widgets.brand_icons import appx_brand, brand_icon
         self.tree.clear()
         for r in sorted(rows, key=lambda r: (not r["installed"], r["name"].casefold())):
             it = QTreeWidgetItem([r["name"], t("tw_installed") if r["installed"] else t("tw_not_installed"),
                                   r["package"]])
             it.setData(0, IdRole, r["package"])
             it.setData(1, IdRole, r["store_id"])
+            it.setIcon(0, brand_icon(appx_brand(r["package"] + " " + r["name"]), 20))
             it.setToolTip(0, r["desc"] or "")
             flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
             if r["installed"]:
@@ -1159,7 +1735,7 @@ class OneDriveTab(SubTab):
 class TweaksPage(Page):
     key = "tweaks"
     icon = "tune"
-    TABS = [TweaksTab, PrefsTab, ContextTab, AppsTab, AppxTab, UpdatesTab, FixesTab, DnsTab, OneDriveTab]
+    TABS = [TweaksTab, PrefsTab, IconsTab, ContextTab, AppsTab, AppxTab, UpdatesTab, FixesTab, DnsTab, OneDriveTab]
     TAB_PREFIX = "tw_sub_"
 
     def build(self):

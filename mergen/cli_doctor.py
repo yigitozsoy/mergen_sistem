@@ -336,7 +336,59 @@ def health(args, as_json):
     return "\n".join(out)
 
 
-HANDLERS = {"checkup": checkup, "security": security, "suspicious": suspicious, "hogs": hogs,
+# ------------------------------------------------------------------------------------------------ güvenlik karnesi
+def harden(args, as_json):
+    """harden | harden fix <id> --yes | harden undo <id> --yes"""
+    c = _cli()
+    o, rest = c._opts(args, flags=("yes",))
+    from .collect import harden as hd
+    with _wmi():
+        res = hd.run_all()
+    if rest and rest[0] in ("fix", "undo"):
+        if len(rest) < 2:
+            raise c._Fail("harden fix|undo <id> --yes", 2)
+        fid = rest[1]
+        it = next((i for i in res["items"] if i["id"] == fid), None)
+        if fid not in hd.FIXES or it is None:
+            raise c._Fail(_L("mergen bunu düzeltemez (karnede 'Aç' diye görünenler Windows Güvenliği'nden açılır): ",
+                             "mergen cannot fix this (items marked 'Open' are changed in Windows Security): ") + fid, 2)
+        if rest[0] == "fix":
+            if it["sev"] == "ok":
+                return _L("Zaten açık: ", "Already on: ") + it["title"]
+            steps = hd.plan_fix(fid, res["data"])
+            c._confirm(o.get("yes"), it["title"] + "\n" + hd.describe(steps))
+            r = hd.apply_fix(fid, res["data"])
+        else:
+            if not hd.can_undo(fid):
+                raise c._Fail(_L("Bu ayar için kayıtlı geri alma yok.", "Nothing saved to undo for this setting."))
+            c._confirm(o.get("yes"), _L("geri al: ", "undo: ") + it["title"] + "\n" + hd.describe(hd.plan_undo(fid)))
+            r = hd.undo_fix(fid)
+        if as_json:
+            return r
+        if not r["ok"]:
+            errs = [x.get("error") for x in r["results"] if not x.get("ok")]
+            raise c._Fail(_L("Uygulanamadı: ", "Failed: ") + "; ".join(str(e) for e in errs if e))
+        return _L("Tamam.", "Done.") + (" " + _L("Yeniden başlatınca etkinleşir.", "Takes effect after a restart.")
+                                        if r.get("reboot") else "")
+    if as_json:
+        return {k: v for k, v in res.items() if k != "data"}
+    mark = {"ok": "✓", "info": "·", "warn": "!", "crit": "✕"}
+    out = [_L(f"Güvenlik karnesi: {res['score']}/100 ({hd.grade(res['score'])})",
+              f"Security scorecard: {res['score']}/100 ({hd.grade(res['score'])})")]
+    for g in hd.GROUPS:
+        items = [i for i in res["items"] if i["group"] == g]
+        if not items:
+            continue
+        out.append(f"## {hd.group_title(g)}")
+        for i in items:
+            a = i.get("action") or {}
+            how = (f"  → mergen harden fix {i['id']} --yes" if a.get("kind") == "fix" else
+                   f"  → {a['uri']}" if a.get("kind") == "uri" else "")
+            out.append(f"  {mark[i['sev']]} {i['title']}: {i['state']}{how}")
+    return "\n".join(out)
+
+
+HANDLERS = {"checkup": checkup, "security": security, "harden": harden, "suspicious": suspicious, "hogs": hogs,
             "defender-scan": defender_scan, "upgrade-advice": upgrade_advice, "bundles": bundles, "install": install,
             "updates": updates, "cleanup": cleanup, "health": health}
 
@@ -345,6 +397,8 @@ COMMANDS = {
                 "PC check-up: findings + recommendations (scored)"),
     "security": ("security", "Defender / antivirüs / güvenlik duvarı / UAC durumu, tehdit geçmişi",
                  "Defender / antivirus / firewall / UAC status, threat history"),
+    "harden": ("harden | harden fix|undo <id> --yes", "güvenlik karnesi: Windows koruma ayarları (düzelt / geri al)",
+               "security scorecard: Windows protection settings (fix / undo)"),
     "suspicious": ("suspicious [--all]", "şüpheli süreçler ve gizli madenci belirtileri",
                    "suspicious processes and hidden-miner signs"),
     "hogs": ("hogs [--secs N] [--top N] [--all] [--background]", "en çok işlemci / ekran kartı / bellek / disk kullananlar",

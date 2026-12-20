@@ -72,7 +72,7 @@ def check_security(sec):
             out.append(F("av_scan_old", "info", "security",
                          _L(f"Son hızlı tarama {qa} gün önce", f"Last quick scan was {qa} days ago"),
                          _L("Güvenlik sekmesinden hızlı tarama başlatabilirsiniz.",
-                            "You can start a quick scan from the Security tab."), "doctor", "security",
+                            "You can start a quick scan from the Security tab."), "security", "security",
                          "defender-scan quick --yes"))
     elif others:
         out.append(F("av_other", "ok", "security", _L("Antivirüs açık", "Antivirus is on"),
@@ -82,7 +82,7 @@ def check_security(sec):
         out.append(F("threats", "crit" if act else "info", "security",
                      _L(f"Defender {len(sec['threats'])} tehdit kaydı tutuyor",
                         f"Defender has {len(sec['threats'])} threat record(s)"),
-                     "; ".join(f"{t_['name']} ({t_['time'][:10]})" for t_ in sec["threats"][:4]), "doctor", "security",
+                     "; ".join(f"{t_['name']} ({t_['time'][:10]})" for t_ in sec["threats"][:4]), "security", "security",
                      "security"))
     fw = sec.get("firewall") or {}
     off = [k for k, v in fw.items() if not v]
@@ -113,23 +113,23 @@ def check_suspicious(rows):
                          sorted({r["name"] for r in miners})),
                      "; ".join(miners[0]["reasons"]) + _L(" — Güvenlik sekmesinde ayrıntı ve Defender taraması.",
                                                           " — details and a Defender scan in the Security tab."),
-                     "doctor", "security", "suspicious"))
+                     "security", "security", "suspicious"))
     rest_high = [r for r in high if r not in miners]
     if rest_high:
         out.append(F("susp_high", "crit", "security",
                      _L(f"{len(rest_high)} şüpheli süreç", f"{len(rest_high)} suspicious process(es)"),
                      ", ".join(f"{r['name']} ({'; '.join(r['reasons'][:2])})" for r in rest_high[:3]),
-                     "doctor", "security", "suspicious"))
+                     "security", "security", "suspicious"))
     if med:
         out.append(F("susp_med", "warn", "security",
                      _L(f"{len(med)} süreç dikkat istiyor", f"{len(med)} process(es) need attention"),
-                     ", ".join(f"{r['name']} ({r['reasons'][0]})" for r in med[:3]), "doctor", "security",
+                     ", ".join(f"{r['name']} ({r['reasons'][0]})" for r in med[:3]), "security", "security",
                      "suspicious"))
     low = [r for r in rows if r["level"] == "low"]
     if low and not (high or med):
         out.append(F("susp_low", "info", "security",
                      _L(f"{len(low)} süreçte küçük belirti", f"Minor signs on {len(low)} process(es)"),
-                     ", ".join(f"{r['name']} ({r['reasons'][0]})" for r in low[:3]), "doctor", "security"))
+                     ", ".join(f"{r['name']} ({r['reasons'][0]})" for r in low[:3]), "security", "security"))
     if not rows:
         out.append(F("susp_ok", "ok", "security", _L("Şüpheli süreç bulunmadı", "No suspicious processes found")))
     return out
@@ -345,7 +345,27 @@ def check_problems():
                 if f["sev"] in ("crit", "warn") and f["id"] not in ("reboot", "startup"):     # bunlar check-up'ta zaten var
                     sev = "warn" if f["sev"] == "crit" and tab == "fxsolve" else f["sev"]
                     out.append(F(f"{x['key']}_{f['id']}", sev, "security" if tab == "fxaccess" else "maintenance",
-                                 f"{x['title']}: {f['title']}", " ".join(s for s in (f["why"], f["fix"]) if s), "fix", tab, cli))
+                                 f"{x['title']}: {f['title']}", " ".join(s for s in (f["why"], f["fix"]) if s),
+                                 "security" if tab == "fxaccess" else "fix", tab, cli))
+    return out
+
+
+def check_harden(res=None):
+    """Güvenlik karnesi: tek özet bulgu (her kapalı ayar ayrı uyarı olsaydı puan çökerdi) + varsa kritik maddeler."""
+    from . import harden
+    res = res or harden.run_all()
+    items = res["items"]
+    bad = [i for i in items if i["sev"] in ("crit", "warn")]
+    out = [F(f"hd_{i['id']}", "crit", "security", i["title"] + ": " + i["state"], i["why"], "security", "harden", "harden")
+           for i in items if i["sev"] == "crit"]
+    s = res["score"]
+    if bad or s < 90:
+        out.append(F("harden", "warn" if s < 60 else "info", "security",
+                     _L(f"Güvenlik karnesi {s}/100 ({harden.grade(s)})", f"Security scorecard {s}/100 ({harden.grade(s)})"),
+                     _L("Kapalı önerilen ayarlar: ", "Recommended settings that are off: ") + ", ".join(i["title"] for i in bad[:5])
+                     if bad else _L("Birkaç küçük öneri var.", "A few minor suggestions."), "security", "harden", "harden"))
+    else:
+        out.append(F("harden", "ok", "security", _L(f"Güvenlik karnesi {s}/100", f"Security scorecard {s}/100")))
     return out
 
 
@@ -359,7 +379,7 @@ def check_netsec(topics=None):
         for f in x["findings"]:
             if f["sev"] in ("crit", "warn") and not f["id"].startswith("fw_"):
                 out.append(F(f"net_{f['id']}", f["sev"], "security", f["title"],
-                             " ".join(s for s in (f["why"], f["fix"]) if s), "network", "netsec", "net security"))
+                             " ".join(s for s in (f["why"], f["fix"]) if s), "security", "netsec", "net security"))
     return out
 
 
@@ -403,6 +423,64 @@ def check_system():
                      _L(f"{len(probs)} aygıtta sorun var", f"{len(probs)} device(s) have a problem"),
                      ", ".join(f"{wmi.clean(p.get('Name')) or '?'} ({p.get('ConfigManagerErrorCode')})" for p in probs[:4]),
                      "devices", None, "devices --problems"))
+    return out
+
+
+def check_env_hygiene():
+    """Yazılımsal OpenGL ortam değişkeni tuzağı, ölü PATH girdileri ve yetim OneDrive klasörleri."""
+    from . import sysfix
+    from ..winutil import onedrive
+    out = []
+    sw = sysfix.find_sw_opengl()
+    if sw:
+        out.append(F("sw_opengl", "warn", "performance",
+                     _L("Yazılımsal OpenGL zorlaması aktif (GPU kullanılmıyor olabilir)",
+                        "Software OpenGL override is active (GPU may be bypassed)"),
+                     ", ".join(f"{k}={v}" for k, v, _ in sw)
+                     + _L(" — Qt / Mesa uygulamaları ekran kartı yerine CPU kullanır.",
+                          " — Qt / Mesa apps render on CPU instead of GPU."),
+                     "programs", None, "fix-safe --yes"))
+    dp = sysfix.find_dead_path()
+    bad_p = dp["dead"] + dp["dups"]
+    if len(bad_p) >= 2:
+        out.append(F("dead_path", "info", "maintenance",
+                     _L(f"Kullanıcı PATH'inde {len(bad_p)} geçersiz / tekrarlı yol",
+                        f"{len(bad_p)} dead / duplicate entries in User PATH"),
+                     "; ".join(bad_p[:4]), "programs", None, "fix-safe --yes"))
+    try:
+        orph = onedrive.orphan_folders()
+        if orph:
+            out.append(F("onedrive_orphan", "warn", "storage",
+                         _L(f"OneDrive kapalı ama {len(orph)} klasör OneDrive'a yönlü",
+                            f"OneDrive is not running but {len(orph)} folder(s) still point into OneDrive"),
+                         ", ".join(f["path"] for f in orph[:4])
+                         + _L(" — Ayarlar › OneDrive bölümünden yerel klasörlere geri alınabilir.",
+                              " — move back to local folders in Tweaks › OneDrive."),
+                         "tweaks", None))
+    except Exception:
+        pass
+    return out
+
+
+def check_bios_tpm():
+    """Eski BIOS ve TPM-WMI 1796/1797 (Secure Boot UEFI CA 2023) denetimi."""
+    from . import sysfix
+    d = sysfix.gather_bios_tpm()
+    out = []
+    age = d.get("bios_age_days")
+    if isinstance(age, int) and age >= 3 * 365:
+        years = age // 365
+        out.append(F("bios_old", "info", "hardware",
+                     _L(f"BIOS {years} yıllık ({d['bios_version'] or '?'}, {d['bios_date']})",
+                        f"BIOS is {years} years old ({d['bios_version'] or '?'}, {d['bios_date']})"),
+                     sysfix.bios_advice(d), "system"))
+    if d.get("tpm_ca_events"):
+        out.append(F("tpm_ca2023", "info", "security",
+                     _L("Secure Boot UEFI CA 2023 sertifikası eksik (TPM-WMI)",
+                        "Secure Boot UEFI CA 2023 certificate missing (TPM-WMI)"),
+                     _L(f"Son 30 günde {d['tpm_ca_events']} olay kaydedildi. ",
+                        f"{d['tpm_ca_events']} event(s) in the last 30 days. ") + sysfix.bios_advice(d),
+                     "health"))
     return out
 
 
@@ -453,11 +531,15 @@ def checkup(full=True, progress=None, sample_secs=3.0):
     run(check_disk_health)
     run(check_startup)
     run(check_system)
+    run(check_env_hygiene)
     if full:
         step("olay günlüğü okunuyor…", "reading the event log…")
         run(check_events)
+        run(check_bios_tpm)
         step("ağ güvenliği denetleniyor…", "checking network security…")
         run(check_netsec)
+        step("güvenlik ayarları denetleniyor…", "checking security settings…")
+        run(check_harden)
         step("sorunlar, yedek ve erişim denetleniyor…", "checking problems, backup and access…")
         run(check_problems)
         step("temizlenebilir dosyalar ölçülüyor…", "measuring cleanable files…")

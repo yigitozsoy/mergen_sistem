@@ -106,12 +106,19 @@ class Tweak:
         return f"<Tweak {self.id}>"
 
 
+def _all_tweaks_dict():
+    from . import extra
+    merged = dict(load("tweaks"))
+    merged.update(extra.extra_tweaks())
+    return merged
+
+
 def tweaks():
-    return [Tweak(k, v) for k, v in load("tweaks").items()]
+    return [Tweak(k, v) for k, v in _all_tweaks_dict().items()]
 
 
 def tweak(tid):
-    d = load("tweaks").get(tid)
+    d = _all_tweaks_dict().get(tid)
     if d is None:
         raise KeyError(tid)
     return Tweak(tid, d)
@@ -175,6 +182,10 @@ def coerce(typ, value):
         v = int(str(value).strip(), 0) if isinstance(value, str) else int(value)
         bits = 32 if typ == "DWord" else 64
         return v & ((1 << bits) - 1)
+    if typ == "Binary":
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value)
+        return bytes.fromhex(re.sub(r"[^0-9a-fA-F]", "", str(value)))
     if typ == "MultiString":
         return list(value) if isinstance(value, (list, tuple)) else [str(value)]
     return str(value)
@@ -187,7 +198,7 @@ def same(current, want, typ):
     if current is ABSENT:
         return False
     try:
-        if typ in ("DWord", "QWord"):
+        if typ in ("DWord", "QWord", "Binary"):
             return coerce(typ, current) == coerce(typ, want)
     except (TypeError, ValueError):
         pass
@@ -259,6 +270,10 @@ def refresh_explorer(action="refresh"):
     res = wintypes.DWORD()
     for param in ("ImmersiveColorSet", "Environment", None):
         ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, param, 0x2, 100, ctypes.byref(res))
+    try:
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+    except Exception:
+        pass
 
 
 # PowerShell önsözü: WinUtil betiklerinin beklediği iki iç işlev + mergen'in kayıt / servis yardımcıları
@@ -328,6 +343,8 @@ def ps_value(typ, value):
         return str(v - (1 << 32) if v > 0x7FFFFFFF else v)
     if typ == "QWord":
         return str(v - (1 << 64) if v > 0x7FFFFFFFFFFFFFFF else v)
+    if typ == "Binary":
+        return "([byte[]]@(" + ",".join(str(b) for b in v) + "))"
     if typ == "MultiString":
         return "@(" + ",".join(ps_quote(x) for x in v) + ")"
     return ps_quote(v)
@@ -369,7 +386,10 @@ class Step:
 
 
 def _short(v):
-    s = str(v)
+    if isinstance(v, (bytes, bytearray)):
+        s = bytes(v).hex(" ")
+    else:
+        s = str(v)
     return s if len(s) <= 60 else s[:57] + "…"
 
 
@@ -503,7 +523,8 @@ def _remember(steps_by_tweak):
         have_s = {x["name"] for x in rec["services"]}
         for s in steps:
             if s.kind == "reg" and (s.path, s.name) not in have_r:
-                rec["registry"].append({"path": s.path, "name": s.name, "old": s.old, "type": s.old_type or s.type})
+                old_val = bytes(s.old).hex() if isinstance(s.old, (bytes, bytearray)) else s.old
+                rec["registry"].append({"path": s.path, "name": s.name, "old": old_val, "type": s.old_type or s.type})
             elif s.kind == "svc" and not getattr(s, "skip", None) and s.name not in have_s:
                 rec["services"].append({"name": s.name, "old": s.old})
         rec["last"] = now
@@ -660,6 +681,9 @@ def apply(tids, options=None, restore_point=None):
             raise PermissionError(f"{tid}: {tw.blocked}")
         if tw.action:
             raise ValueError(f"{tid}: ayrı eylem")
+        if tw.d.get("_ensure_blank_ico"):
+            from . import extra
+            extra.ensure_blank_ico()
         by[tid] = plan(tw, option=options.get(tid))
     _remember(by)
     res = execute([s for steps in by.values() for s in steps], restore_point)

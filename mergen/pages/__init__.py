@@ -11,8 +11,9 @@ from .network import NetworkPage
 from .performance import PerformancePage
 from .processes import ProcessesPage
 from .programs import ProgramsPage
+from .security import SecurityPage
 from .sensors import SensorsPage
 from .system import SystemPage
 from .tweaks import TweaksPage
 
-PAGES = [HomePage, SystemPage, DoctorPage, FixPage, NetworkPage, ProgramsPage, DevicesPage, DeskPage, SensorsPage, PerformancePage, ProcessesPage, HealthPage, CleanupPage, DevicePage, TweaksPage]
+PAGES = [HomePage, SystemPage, DoctorPage, SecurityPage, FixPage, NetworkPage, ProgramsPage, DevicesPage, DeskPage, SensorsPage, PerformancePage, ProcessesPage, HealthPage, CleanupPage, DevicePage, TweaksPage]

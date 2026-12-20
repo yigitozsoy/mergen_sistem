@@ -31,7 +31,7 @@ URI = {"set_printers": "ms-settings:printers", "set_sound": "ms-settings:sound",
        "set_rdp": "ms-settings:remotedesktop", "bl_key": "https://aka.ms/myrecoverykey", "bl_set": "ms-settings:deviceencryption"}
 GO = {"services": ("programs", "services"), "startup": ("programs", "startup"), "programs": ("programs", "programs"),
       "devices": ("devices", None), "cleanup": ("cleanup", None), "tweak_updates": ("tweaks", "updates"),
-      "features": ("tweaks", "fixes"), "upgrade": ("doctor", "upgrade"), "scan": ("doctor", "security")}
+      "features": ("tweaks", "fixes"), "upgrade": ("doctor", "upgrade"), "scan": ("security", "security")}
 TOOL = {"devmgmt": ("mmc.exe", "devmgmt.msc"), "fsmgmt": ("mmc.exe", "fsmgmt.msc"), "sysprotect": ("SystemPropertiesProtection.exe", None),
         "sysadvanced": ("SystemPropertiesAdvanced.exe", None)}
 # yazdırma kuyruğu: yalnızca PRINTERS klasöründeki .spl / .shd dosyaları
@@ -701,7 +701,7 @@ class TestTab(Worker):
 class FixPage(ProgramsPage):
     key = "fix"
     icon = "build"
-    TABS = [SolveTab, ChangesTab, BackupTab, AccessTab, ConnsTab, LockTab, CodeTab, TestTab]
+    TABS = [SolveTab, ChangesTab, BackupTab, ConnsTab, LockTab, CodeTab, TestTab]
     PREF_TAB = "fix_tab"
 
     def on_hidden(self):

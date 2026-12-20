@@ -137,6 +137,7 @@ def support_bundle(args, as_json):
         piece("devices-problems.txt", ["devices", "--problems"])
         piece("startup.txt", ["startup"])
         piece("security.txt", ["security"])
+        piece("harden.txt", ["harden"])
     for name in ("error.log", "helper.log"):
         txt = _tail(os.path.join(DATA_DIR, name))
         if txt:

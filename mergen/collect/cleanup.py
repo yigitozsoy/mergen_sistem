@@ -53,6 +53,11 @@ def categories():
                                           os.path.join(LAD, r"AMD\DxcCache"), os.path.join(LAD, r"Intel\ShaderCache")]},
         {"key": "thumbcache", "patterns": [os.path.join(LAD, r"Microsoft\Windows\Explorer\thumbcache_*.db"),
                                            os.path.join(LAD, r"Microsoft\Windows\Explorer\iconcache_*.db")]},
+        {"key": "dev_pip", "paths": [os.path.join(LAD, r"pip\cache")]},
+        {"key": "dev_uv", "paths": [os.path.join(LAD, r"uv\cache")]},
+        {"key": "dev_npm", "paths": [os.path.join(LAD, "npm-cache")]},
+        {"key": "dev_nuget", "paths": [os.path.join(LAD, r"NuGet\v3-cache"), os.path.join(LAD, r"NuGet\plugins-cache")]},
+        {"key": "dev_cargo", "paths": [os.path.join(ENV("USERPROFILE", ""), r".cargo\registry\cache")]},
     ]
     for key, (base, proc) in BROWSERS.items():
         d = _browser_dirs(base)

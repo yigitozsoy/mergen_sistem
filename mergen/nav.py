@@ -10,16 +10,20 @@ GROUPS = [
     ("home", "home", ["home"]),
     ("hardware", "computer", ["system", "desk", "device", "devices", "sensors"]),
     ("monitor", "show_chart", ["performance", "processes"]),
-    ("trouble", "build", ["doctor", "fix", "network", "health"]),
+    ("trouble", "build", ["doctor", "security", "fix", "network", "health"]),
     ("care", "tune", ["programs", "cleanup", "tweaks"]),
 ]
+# Taşınan sekmeler: eski (sayfa, sekme) → yeni (önbellekteki check-up bulguları eski adresi taşıyabilir)
+MOVED = {("doctor", "security"): ("security", "security"), ("network", "netsec"): ("security", "netsec"),
+         ("fix", "fxaccess"): ("security", "fxaccess")}
 SIMPLE_HIDDEN = {"devices", "sensors", "processes", "health", "tweaks"}
+IT_HIDDEN = {"desk", "sensors", "performance"}
 GROUP_OF = {p: g for g, _i, pages in GROUPS for p in pages}
 
 # Paletin anladığı ek sözcükler (sayfa ya da "sayfa/sekme" anahtarı → sözcükler). Kullanıcı ekranda yazmayan
 # şeyi arar: "yazıcı", "wifi şifresi", "fan", "ram"… İki dilde.
 KEYWORDS = {
-    "home": "ana sayfa özet puan home overview",
+    "home": "ana sayfa genel sağlık özet puan home overview general health",
     "system": "dxdiag bilgi model seri işlemci cpu ram bellek ekran kartı gpu bios anakart disk pil specs info",
     "desk": "kulaklık fare klavye hoparlör mikrofon kamera bluetooth yazıcı printer usb giriş port headset mouse",
     "device": "güç fan ısı sıcaklık parlaklık klavye ışığı power plan brightness clevo",
@@ -27,22 +31,24 @@ KEYWORDS = {
     "sensors": "sıcaklık fan voltaj watt temperature hwinfo",
     "performance": "cpu bellek ram disk ağ gpu grafik kullanım usage",
     "processes": "görev yöneticisi süreç işlem kapat sonlandır task manager kill process",
-    "doctor": "check-up kontrol puan güvenlik virüs madenci",
+    "doctor": "check-up kontrol puan",
+    "security": "güvenlik siber virüs koruma karne sertleştirme hardening security",
+    "security/harden": "karne sertleştirme bellek bütünlüğü hvci lsa smartscreen uac asr pua fidye ransomware secure boot tpm spectre wdigest llmnr ntlm powershell uzantı autorun kilit hardening",
     "doctor/checkup": "check-up kontrol puan sorunlar",
-    "doctor/security": "virüs antivirüs defender güvenlik duvarı madenci miner malware",
+    "security/security": "virüs antivirüs defender güvenlik duvarı madenci miner malware",
     "doctor/hogs": "yavaş kasıyor donuyor kaynak tüketen slow lag",
     "doctor/upgrade": "yükseltme ssd ram bellek ekle upgrade",
     "doctor/install": "program kur winget yükle install",
-    "fix": "sorun çalışmıyor arıza problem troubleshoot",
+    "fix": "sorun çalışmıyor arıza problem troubleshoot fix-safe sysrepair sfc dism",
     "fix/fxsolve": "yazıcı printer ses gelmiyor mikrofon kamera bluetooth usb uyku windows update",
     "fix/fxchanges": "ne değişti son değişiklik changes",
     "fix/fxbackup": "yedek geri yükleme onedrive backup restore",
-    "fix/fxaccess": "hesap parola yönetici kullanıcı uzak masaüstü account password",
+    "security/fxaccess": "hesap parola yönetici kullanıcı uzak masaüstü account password",
     "fix/fxconns": "bağlantı port dinleyen connections",
     "fix/fxlock": "dosya kullanımda silinmiyor kilitli locked file",
     "fix/fxcode": "hata kodu error code mavi ekran bsod",
     "fix/fxtest": "test deneme stres disk hızı stress",
-    "network/netsec": "güvenlik açık port kapı upnp güvenlik duvarı firewall wps wep şifreleme dns ele geçirme hijack kara liste blacklist spamhaus uzak masaüstü rdp smb anydesk hosts vekil proxy ip güvenliği",
+    "security/netsec": "güvenlik açık port kapı upnp güvenlik duvarı firewall wps wep şifreleme dns ele geçirme hijack kara liste blacklist spamhaus uzak masaüstü rdp smb anydesk hosts vekil proxy ip güvenliği",
     "network/nettest": "hız testi speed test ping gecikme jitter titreşim kayıp dns site erişim engel açılmıyor traceroute rota mtu ipv6 cgnat oyun",
     "network": "internet wifi ağ bağlantı kopuyor yavaş modem router network",
     "network/netstatus": "internet yok bağlanmıyor kopuk no internet",
@@ -72,14 +78,16 @@ def fold(s):
 
 def mode():
     from .config import prefs
-    return "simple" if prefs.get("ui_mode") == "simple" else "expert"
+    m = prefs.get("ui_mode")
+    return m if m in ("simple", "it", "expert") else "expert"
 
 
 def visible_pages(group, available, ui_mode=None):
     """Grubun gezinmede görünen sayfaları (available: bu bilgisayarda kurulabilen sayfa anahtarları)."""
     ui_mode = ui_mode or mode()
     pages = next((p for g, _i, p in GROUPS if g == group), [])
-    return [p for p in pages if p in available and not (ui_mode == "simple" and p in SIMPLE_HIDDEN)]
+    hidden = SIMPLE_HIDDEN if ui_mode == "simple" else IT_HIDDEN if ui_mode == "it" else set()
+    return [p for p in pages if p in available and p not in hidden]
 
 
 def entries(page_classes):
@@ -122,15 +130,15 @@ def search(items, query, limit=40):
 CLI = {
     "home": "summary", "system": "system", "device": "power", "devices": "devices", "sensors": "sensors",
     "performance": "perf", "processes": "procs --sort cpu --top 15",
-    "doctor": "checkup", "doctor/checkup": "checkup", "doctor/security": "security", "doctor/hogs": "hogs",
+    "doctor": "checkup", "doctor/checkup": "checkup", "doctor/hogs": "hogs",
+    "security": "harden", "security/harden": "harden", "security/security": "security", "security/netsec": "net security", "security/fxaccess": "access",
     "doctor/upgrade": "upgrade-advice", "doctor/install": "bundles --installed",
-    "fix": "fix", "fix/fxsolve": "fix", "fix/fxchanges": "changes", "fix/fxbackup": "backup", "fix/fxaccess": "access",
+    "fix": "fix", "fix/fxsolve": "fix", "fix/fxchanges": "changes", "fix/fxbackup": "backup",
     "fix/fxconns": "connections", "fix/fxlock": "who-locks <yol>", "fix/fxcode": "errcode <kod>", "fix/fxtest": "hw-test disk",
     "network": "net status", "network/netstatus": "net status", "network/netinfo": "net info",
     "network/netrouter": "net routers", "network/netnear": "net nearby", "network/netdev": "net devices",
     "network/nethist": "net history",
     "network/nettest": "net test all --yes",
-    "network/netsec": "net security",
     "health": "health", "programs": "programs", "programs/updates": "updates", "programs/startup": "startup",
     "programs/services": "services", "cleanup": "cleanup", "tweaks": "tweaks list", "tweaks/updates": "tweaks status",
     "tweaks/fixes": "tweaks actions", "tweaks/dns": "tweaks dns",

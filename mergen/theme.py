@@ -69,31 +69,22 @@ PALETTES = {
     },
 }
 
-# Tema çeşitleri: kimlik -> (Türkçe ad, İngilizce ad, aile, temel paletin üzerine yazılan renkler)
+# Tema çeşitleri: yalnızca Windows 11 Mica karanlık ve aydınlık (yazıt / kamug ile birebir aynı)
 VARIANTS = {
-    "amoled": ("AMOLED siyah", "AMOLED black", "dark", {}),
-    "dark_gray": ("Koyu gri", "Dark gray", "dark", {"bg": "#0f0f0f", "bg2": "#181818"}),
-    "graphite": ("Grafit", "Graphite", "dark", {
-        "bg": "#1c1c1e", "bg2": "#232326", "surface": "#2f2f33", "surface_hover": "#45454a", "card": "#2a2a2e",
-        "input_bg": "#18181a", "input_border": "#3a3a3e", "dock": "rgba(42,42,46,0.96)"}),
-    "midnight": ("Gece mavisi", "Midnight blue", "dark", {
-        "bg": "#0d1117", "bg2": "#111723", "surface": "#1f2733", "surface_hover": "#2d3846", "card": "#161d29",
-        "input_bg": "#0b0f16", "input_border": "#2a3442", "text2": "#9aa6b4", "dock": "rgba(22,29,41,0.96)"}),
-    "mocha": ("Sıcak koyu", "Mocha", "dark", {
-        "bg": "#17130f", "bg2": "#1e1914", "surface": "#2c251e", "surface_hover": "#3d342a", "card": "#241e18",
-        "input_bg": "#120f0c", "input_border": "#3a3128", "text2": "#b0a594", "dock": "rgba(36,30,24,0.96)"}),
-    "white": ("Beyaz", "White", "light", {}),
-    "light_gray": ("Açık gri", "Light gray", "light", {
-        "bg": "#f1f1f3", "bg2": "#e9e9ec", "surface": "#e2e2e6", "surface_hover": "#d5d5da", "card": "#fafafa"}),
-    "cream": ("Krem", "Cream", "light", {
-        "bg": "#faf6ef", "bg2": "#f3eee4", "surface": "#ece5d8", "surface_hover": "#e0d7c6", "card": "#fffdf8",
-        "input_bg": "#fffdf8", "text2": "#6b6258", "dock": "rgba(255,253,248,0.97)"}),
-    "ice": ("Buz mavisi", "Ice blue", "light", {
-        "bg": "#f3f7fb", "bg2": "#e9f0f7", "surface": "#e1e9f2", "surface_hover": "#d3deea", "text2": "#56657a"}),
-    "mint": ("Nane", "Mint", "light", {
-        "bg": "#f2f8f4", "bg2": "#e7f2eb", "surface": "#dcebe2", "surface_hover": "#cde0d4", "text2": "#56695e"}),
+    "mica": ("Karanlık", "Dark", "dark", {
+        "bg": "#202020", "bg2": "#202020", "surface": "#2b2b2b", "surface_hover": "#363636", "card": "#2b2b2b",
+        "text": "#f3f3f3", "text2": "#a8a8a8", "text3": "#7c7c7c", "divider": "rgba(255,255,255,0.07)",
+        "input_bg": "#1d1d1d", "input_border": "#3a3a3a", "selected": "rgba(255,255,255,0.09)",
+        "hover": "rgba(255,255,255,0.06)", "pressed": "rgba(255,255,255,0.04)",
+        "dock": "rgba(43,43,43,0.96)", "grid": "rgba(255,255,255,0.12)"}),
+    "mica_light": ("Aydınlık", "Light", "light", {
+        "bg": "#f3f3f3", "bg2": "#f3f3f3", "surface": "#fbfbfb", "surface_hover": "#eaeaea", "card": "#fbfbfb",
+        "text": "#1b1b1b", "text2": "#5d5d5d", "text3": "#8a8a8a", "divider": "rgba(0,0,0,0.07)",
+        "input_bg": "#ffffff", "input_border": "#e1e1e1", "hover": "rgba(0,0,0,0.045)",
+        "pressed": "rgba(0,0,0,0.025)", "selected": "rgba(0,0,0,0.06)",
+        "dock": "rgba(251,251,251,0.97)", "grid": "rgba(0,0,0,0.13)"}),
 }
-_LEGACY = {"dark": "amoled", "light": "white"}
+_LIGHT_LEGACY = {"light", "white", "light_gray", "cream", "ice", "mint"}
 
 
 def accent() -> str:
@@ -104,9 +95,15 @@ def accent() -> str:
 
 
 def current_variant() -> str:
-    v = prefs.get("theme", "amoled")
-    v = _LEGACY.get(v, v)
-    return v if v in VARIANTS else "amoled"
+    v = prefs.get("theme", "mica")
+    if v in VARIANTS:
+        return v
+    return "mica_light" if v in _LIGHT_LEGACY else "mica"
+
+
+def fluent_style() -> bool:
+    """Yeni Windows 11 (Fluent) tasarım dili (yazıt / kamug ile ortak)."""
+    return True
 
 
 def current_name() -> str:
@@ -169,16 +166,14 @@ def tinted_logo(height: int, dpr: float = 1.0, role: str = "text"):
     return out
 
 
-# ---- tek tip ölçüler. Tek satırlı denetimler (düğme, çip, arama, giriş, açılır liste) tam yuvarlak: köşe = yükseklik / 2.
-#      Kod içinde köşe yazma; buradaki sabitleri kullan (QPainter çizimleri de). DİKKAT: Qt, köşe yarıçapı yüksekliğin
-#      yarısını aşarsa hiç yuvarlamaz (kare çizer) → yuvarlak denetime sabit yükseklik ver ya da köşeyi 1 px küçük tut.
-H_CTRL = 32          # düğme, çip, tek satır giriş, açılır liste
-H_BIG = 36           # Pill, birincil düğme
-R_CTRL = H_CTRL // 2
-R_BIG = H_BIG // 2
-R_CARD = 12          # kart, menü, açılır panel, çok satırlı metin kutusu, sekme / gezinme döşemesi
-R_SMALL = 6          # onay kutusu, ipucu, küçük renk / marka rozeti
-R_BADGE = 9          # rozet (yükseklik ~18 → tam yuvarlak)
+# ---- Windows 11 (Fluent) tek tip ölçüler: 4 px denetim köşeleri, 8 px kart / menü köşeleri.
+H_CTRL = 30          # düğme, çip, tek satır giriş, açılır liste
+H_BIG = 32           # Pill, birincil düğme
+R_CTRL = 4
+R_BIG = 4
+R_CARD = 8           # kart, menü, açılır panel, çok satırlı metin kutusu
+R_SMALL = 4          # onay kutusu, ipucu, küçük rozet
+R_BADGE = 4          # rozet
 
 
 def _lum(hex_color):
@@ -230,22 +225,27 @@ def stylesheet() -> str:
     tick = glyph_image("check", on_accent(acc))
     tick_css = f"image: url({tick});" if tick else ""
     down = glyph_image("down", c["text2"])
+    stroke = "rgba(255,255,255,0.06)" if dark else "rgba(0,0,0,0.06)"
+    ctrl = "rgba(255,255,255,0.055)" if dark else "rgba(255,255,255,0.72)"
+    ctrl_hover = "rgba(255,255,255,0.095)" if dark else "rgba(249,249,249,0.55)"
+    ctrl_border = "rgba(255,255,255,0.08)" if dark else "rgba(0,0,0,0.08)"
+    card_bg = "#272727" if dark else "#fafafa"
     return f"""
 * {{
     font-family: "Segoe UI Variable Text", "Segoe UI";
-    font-size: 13px;
+    font-size: 12px;
     outline: none;
 }}
 QMainWindow, #Root {{ background: {c['bg']}; color: {c['text']}; }}
 QWidget {{ color: {c['text']}; }}
 QToolTip {{
     background: rgba(97,97,97,0.92); color: #ffffff; border: none;
-    padding: 5px 9px; border-radius: {R_SMALL}px; font-size: 12px;
+    padding: 5px 8px; border-radius: {R_SMALL}px; font-size: 12px;
 }}
-#TitleBar {{ background: {c['bg']}; }}
-#Wordmark {{ font-size: 19px; font-weight: 700; letter-spacing: -0.6px; color: {c['text']}; }}
+#TitleBar {{ background: {c['bg']}; border: none; }}
+#Wordmark {{ font-size: 13px; font-weight: 600; letter-spacing: 0px; color: {c['text']}; }}
 
-QToolButton#IconBtn {{ background: transparent; border: none; border-radius: {R_BIG}px; padding: 0px; }}
+QToolButton#IconBtn {{ background: transparent; border: none; border-radius: {R_CTRL}px; padding: 0px; }}
 QToolButton#IconBtn:hover {{ background: {c['hover']}; }}
 QToolButton#IconBtn:pressed {{ background: {c['pressed']}; }}
 QToolButton#IconBtn:checked {{ background: {c['selected']}; }}
@@ -255,47 +255,45 @@ QToolButton#WinClose {{ background: transparent; border: none; border-radius: 0p
 QToolButton#WinClose:hover {{ background: #e81123; }}
 
 #SearchBox {{
-    background: {c['input_bg']}; border: 1px solid {c['input_border']}; border-right: none;
-    border-top-left-radius: {R_BIG}px; border-bottom-left-radius: {R_BIG}px;
-    padding: 0px 16px; font-size: 14px; color: {c['text']};
+    background: {ctrl}; border: 1px solid {ctrl_border}; border-bottom: 1px solid {c['text3']};
+    border-radius: {R_CTRL}px; padding: 0px 10px; font-size: 12px; color: {c['text']};
     selection-background-color: #3ea6ff;
 }}
-#SearchBox:focus {{ border: 1px solid #1c62b9; border-right: none; }}
+#SearchBox:focus {{ background: {c['input_bg']}; border: 1px solid {ctrl_border}; border-bottom: 2px solid {acc}; }}
 QToolButton#SearchBtn {{
-    background: {c['surface']}; border: 1px solid {c['input_border']};
-    border-top-right-radius: {R_BIG}px; border-bottom-right-radius: {R_BIG}px;
+    background: transparent; border: none; border-radius: {R_CTRL}px;
 }}
-QToolButton#SearchBtn:hover {{ background: {c['surface_hover']}; }}
+QToolButton#SearchBtn:hover {{ background: {c['hover']}; }}
 
 #SideBar {{ background: {c['bg']}; }}
 QToolButton#NavBtn {{
-    background: transparent; border: none; border-radius: {R_CARD}px;
-    padding: 10px 0px 8px 0px; font-size: 10px; color: {c['text']};
+    background: transparent; border: none; border-radius: {R_CTRL}px;
+    padding: 8px 0px 6px 0px; font-size: 10px; color: {c['text2']};
 }}
-QToolButton#NavBtn:hover {{ background: {c['hover']}; }}
-QToolButton#NavBtn:checked {{ background: {c['surface']}; font-weight: 600; }}
+QToolButton#NavBtn:hover {{ background: {c['hover']}; color: {c['text']}; }}
+QToolButton#NavBtn:checked {{ background: {c['selected']}; color: {c['text']}; font-weight: 600; }}
 
-#PageTitle {{ font-size: 22px; font-weight: 700; letter-spacing: -0.4px; }}
-#Secondary {{ color: {c['text2']}; font-size: 13px; }}
-#EmptyHint {{ color: {c['text3']}; font-size: 14px; }}
-#Card {{ background: {c['card']}; border: 1px solid {c['divider']}; border-radius: {R_CARD}px; }}
+#PageTitle {{ font-size: 18px; font-weight: 600; letter-spacing: -0.2px; }}
+#Secondary {{ color: {c['text2']}; font-size: 12px; }}
+#EmptyHint {{ color: {c['text3']}; font-size: 13px; }}
+#Card {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
 #Divider {{ background: {c['divider']}; }}
-#CardTitle {{ font-size: 15px; font-weight: 700; }}
-#GroupTitle {{ font-size: 13px; font-weight: 600; padding-top: 6px; }}
+#CardTitle {{ font-size: 14px; font-weight: 600; }}
+#GroupTitle {{ font-size: 12px; font-weight: 600; color: {c['text2']}; padding-top: 6px; }}
 #Badge {{
-    background: {c['surface']}; color: {c['text2']}; border-radius: {R_BADGE}px;
-    padding: 1px 9px; font-size: 11px; font-weight: 600;
+    background: {ctrl}; color: {c['text2']}; border: 1px solid {stroke}; border-radius: {R_BADGE}px;
+    padding: 1px 8px; font-size: 11px; font-weight: 600;
 }}
 #RowLabel {{ color: {c['text2']}; }}
 #RowValue {{ color: {c['text']}; selection-background-color: #3ea6ff; }}
 #HiddenValue {{ color: {c['text3']}; }}
 #HiddenValue:hover {{ color: {c['text2']}; }}
 
-#PerfTile {{ background: transparent; border: none; border-radius: {R_CARD}px; }}
+#PerfTile {{ background: transparent; border: none; border-radius: {R_CTRL}px; }}
 #PerfTile:hover {{ background: {c['hover']}; }}
-#PerfTile[selected="true"] {{ background: {c['surface']}; }}
-#TileTitle {{ font-size: 14px; font-weight: 600; }}
-#StatValue {{ font-size: 17px; font-weight: 500; }}
+#PerfTile[selected="true"] {{ background: {c['selected']}; }}
+#TileTitle {{ font-size: 13px; font-weight: 600; }}
+#StatValue {{ font-size: 16px; font-weight: 500; }}
 QTreeView, QListView, QTableView {{
     background: transparent; color: {c['text']}; border: none;
     selection-background-color: {c['selected']}; selection-color: {c['text']};
@@ -305,10 +303,10 @@ QHeaderView::section {{
     padding: 2px 6px;
 }}
 QTreeView#DataView {{
-    background: transparent; color: {c['text']}; border: none; font-size: 13px;
+    background: transparent; color: {c['text']}; border: none; font-size: 12px;
     selection-background-color: {c['selected']}; selection-color: {c['text']}; outline: 0;
 }}
-QTreeView#DataView::item {{ padding: 3px 4px; border: none; }}
+QTreeView#DataView::item {{ padding: 3px 4px; border: none; border-radius: {R_SMALL}px; }}
 QTreeView#DataView::item:hover {{ background: {c['hover']}; }}
 QTreeView#DataView::item:selected {{ background: {c['selected']}; color: {c['text']}; }}
 QTreeView#DataView QHeaderView {{ background: transparent; border: none; }}
@@ -319,134 +317,141 @@ QTreeView#DataView QHeaderView::section {{
 QTreeView#DataView QHeaderView::section:hover {{ background: {c['hover']}; }}
 
 QPushButton {{
-    background: {c['surface']}; color: {c['text']}; border: none; border-radius: {R_CTRL - 1}px;
-    padding: 7px 14px; font-weight: 500;
+    background: {ctrl}; color: {c['text']}; border: 1px solid {ctrl_border}; border-radius: {R_CTRL}px;
+    padding: 5px 12px; font-weight: 400;
 }}
-QPushButton:hover {{ background: {c['surface_hover']}; }}
+QPushButton:hover {{ background: {ctrl_hover}; }}
+QPushButton:pressed {{ background: {c['pressed']}; }}
 QPushButton#Chip {{
-    background: {c['surface']}; color: {c['text']}; border: none;
-    border-radius: {R_CTRL}px; padding: 0px 14px; min-height: {H_CTRL}px; max-height: {H_CTRL}px;
-    font-size: 13px; font-weight: 500;
+    background: {ctrl}; color: {c['text']}; border: 1px solid {ctrl_border};
+    border-radius: {R_CTRL}px; padding: 0px 11px; min-height: {H_CTRL}px; max-height: {H_CTRL}px;
+    font-size: 12px; font-weight: 400;
 }}
-QPushButton#Chip:hover {{ background: {c['surface_hover']}; }}
-QPushButton#Chip:checked {{ background: {c['chip_active_bg']}; color: {c['chip_active_fg']}; }}
+QPushButton#Chip:hover {{ background: {ctrl_hover}; }}
+QPushButton#Chip:checked {{ background: {c['selected']}; color: {c['text']}; font-weight: 600; }}
 QPushButton#Pill {{
-    background: {c['surface']}; color: {c['text']}; border: none;
-    border-radius: {R_BIG}px; padding: 0px 16px; min-height: {H_BIG}px; font-weight: 500;
+    background: {ctrl}; color: {c['text']}; border: 1px solid {ctrl_border};
+    border-radius: {R_BIG}px; padding: 0px 12px; min-height: {H_BIG}px; font-size: 12px; font-weight: 400;
 }}
-QPushButton#Pill:hover {{ background: {c['surface_hover']}; }}
+QPushButton#Pill:hover {{ background: {ctrl_hover}; }}
+QPushButton#Pill:pressed {{ background: {c['pressed']}; }}
 QPushButton#Primary {{
     background: {c['button_bg']}; color: {c['button_fg']}; border: none;
-    border-radius: {R_BIG}px; padding: 0px 18px; min-height: {H_BIG}px; font-weight: 600;
+    border-radius: {R_BIG}px; padding: 0px 14px; min-height: {H_BIG}px; font-size: 12px; font-weight: 600;
 }}
 QPushButton#Primary:hover {{ background: {'#d9d9d9' if dark else '#272727'}; }}
 QPushButton#JumpBtn {{
     background: transparent; color: {c['text2']}; border: none; text-align: left;
-    border-radius: {R_CTRL}px; padding: 0px 14px; min-height: {H_CTRL}px; max-height: {H_CTRL}px; font-weight: 500;
+    border-radius: {R_CTRL}px; padding: 0px 10px; min-height: {H_CTRL}px; max-height: {H_CTRL}px; font-weight: 400;
 }}
 QPushButton#JumpBtn:hover {{ background: {c['hover']}; color: {c['text']}; }}
 QPushButton#LinkBtn {{
     background: transparent; color: {c['text2']}; border: none;
-    border-radius: 14px; padding: 0px 12px; min-height: 28px; max-height: 28px; font-weight: 600; font-size: 12px;
+    border-radius: {R_CTRL}px; padding: 0px 10px; min-height: 26px; max-height: 26px; font-weight: 600; font-size: 12px;
 }}
 QPushButton#LinkBtn:hover {{ background: {c['hover']}; color: {c['text']}; }}
-#SecTile {{ background: {c['card']}; border: 1px solid {c['divider']}; border-radius: {R_CARD}px; }}
+#SecTile {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
 #SecTile:hover {{ background: {c['hover']}; }}
-#SecTile[open="true"] {{ background: {c['surface']}; border: 1px solid {c['surface']}; }}
-#SectionHead {{ font-size: 15px; font-weight: 700; }}
-#SumTile {{ background: {c['card']}; border: 1px solid {c['divider']}; border-radius: {R_CARD}px; }}
-#SumValue {{ font-size: 15px; font-weight: 600; }}
+#SecTile[open="true"] {{ background: {c['selected']}; border: 1px solid {ctrl_border}; }}
+#SectionHead {{ font-size: 14px; font-weight: 600; }}
+#SumTile {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
+#SumValue {{ font-size: 14px; font-weight: 600; }}
 #SubNavBar {{ background: {c['bg']}; }}
 QPushButton#SubNav {{
     background: transparent; color: {c['text2']}; border: none; border-bottom: 2px solid transparent;
-    border-radius: 0px; padding: 0px 12px; min-height: 34px; max-height: 34px; font-size: 14px; font-weight: 500;
+    border-radius: 0px; padding: 0px 10px; min-height: 32px; max-height: 32px; font-size: 13px; font-weight: 500;
 }}
 QPushButton#SubNav:hover {{ color: {c['text']}; }}
-QPushButton#SubNav:checked {{ color: {c['text']}; font-weight: 600; border-bottom: 2px solid {c['text']}; }}
+QPushButton#SubNav:checked {{ color: {c['text']}; font-weight: 600; border-bottom: 2px solid {acc}; }}
 QPushButton#QuickBtn {{
-    background: {c['surface']}; color: {c['text']}; border: none; text-align: left;
-    border-radius: {R_CARD}px; padding: 0px 16px; min-height: 52px; font-weight: 500;
+    background: {ctrl}; color: {c['text']}; border: 1px solid {ctrl_border}; text-align: left;
+    border-radius: {R_CARD}px; padding: 0px 14px; min-height: 48px; font-weight: 500;
 }}
-QPushButton#QuickBtn:hover {{ background: {c['surface_hover']}; }}
-#HomeScore {{ font-size: 44px; font-weight: 700; letter-spacing: -1px; min-width: 90px; }}
-#Palette {{ background: {c['card']}; border: 1px solid {c['divider']}; border-radius: {R_CARD}px; }}
-QLineEdit#PaletteEdit {{ font-size: 15px; min-height: {H_BIG - 2}px; border-radius: {R_BIG}px; padding: 0px 16px; }}
+QPushButton#QuickBtn:hover {{ background: {ctrl_hover}; }}
+#HomeScore {{ font-size: 40px; font-weight: 700; letter-spacing: -1px; min-width: 86px; }}
+#Palette {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
+QLineEdit#PaletteEdit {{ font-size: 13px; min-height: {H_BIG}px; border-radius: {R_CTRL}px; padding: 0px 12px; }}
 QListWidget#PaletteList {{ background: transparent; border: none; outline: 0; }}
 QListWidget#PaletteList::item {{ border-radius: {R_SMALL}px; }}
 QListWidget#PaletteList::item:selected, QListWidget#PaletteList::item:hover {{ background: {c['hover']}; }}
-#ConsoleDrawer {{ background: {c['bg']}; border-top: 1px solid {c['divider']}; }}
-QPlainTextEdit#ConsoleOut {{ background: {c['card']}; border: 1px solid {c['divider']}; border-radius: {R_CARD}px; padding: 8px 10px; }}
+#ConsoleDrawer {{ background: {c['bg']}; border-top: 1px solid {stroke}; }}
+QPlainTextEdit#ConsoleOut {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; padding: 8px 10px; }}
 QLineEdit#ConsoleIn {{ border-radius: {R_CTRL}px; }}
 QPlainTextEdit#ConsoleOut, QLineEdit#ConsoleIn, QLabel#ConsolePrompt, QPlainTextEdit#MonoBox {{
     font-family: "Cascadia Mono", "Consolas", monospace; font-size: 12px;
 }}
 QSplitter::handle {{ background: transparent; }}
 QPushButton:disabled, QPushButton#Chip:disabled, QPushButton#Pill:disabled {{ color: {c['text3']}; }}
-QPushButton#Primary:disabled {{ background: {c['surface']}; color: {c['text3']}; }}
+QPushButton#Primary:disabled {{ background: {ctrl}; color: {c['text3']}; }}
 QPlainTextEdit, QTextEdit {{
-    background: {c['input_bg']}; color: {c['text']}; border: 1px solid {c['input_border']};
+    background: {c['input_bg']}; color: {c['text']}; border: 1px solid {ctrl_border};
     border-radius: {R_CARD}px; padding: 8px; selection-background-color: #3ea6ff;
 }}
 
 QLineEdit, QComboBox {{
-    background: {c['input_bg']}; color: {c['text']};
-    border: 1px solid {c['input_border']}; border-radius: {R_CTRL}px; padding: 0px 14px;
+    background: {ctrl}; color: {c['text']};
+    border: 1px solid {ctrl_border}; border-bottom: 1px solid {c['text3']};
+    border-radius: {R_CTRL}px; padding: 0px 10px;
     min-height: {H_CTRL - 2}px; selection-background-color: #3ea6ff;
 }}
+QLineEdit:focus {{ background: {c['input_bg']}; border-bottom: 2px solid {acc}; }}
+QComboBox:hover {{ background: {ctrl_hover}; }}
 QSpinBox {{
-    background: {c['input_bg']}; color: {c['text']};
-    border: 1px solid {c['input_border']}; border-radius: {R_SMALL}px; padding: 0px 8px;
+    background: {ctrl}; color: {c['text']};
+    border: 1px solid {ctrl_border}; border-bottom: 1px solid {c['text3']};
+    border-radius: {R_SMALL}px; padding: 0px 8px;
     min-height: {H_CTRL - 2}px; selection-background-color: #3ea6ff;
 }}
-QComboBox::drop-down {{ border: none; width: 30px; }}
-QComboBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
+QSpinBox:focus {{ background: {c['input_bg']}; border-bottom: 2px solid {acc}; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow {{ image: url({down}); width: 11px; height: 11px; }}
 QComboBox QAbstractItemView {{
-    background: {c['card']}; color: {c['text']}; border: 1px solid {c['divider']};
-    selection-background-color: {c['surface_hover']}; selection-color: {c['text']}; padding: 4px;
-    border-radius: {R_SMALL}px;
+    background: {c['card']}; color: {c['text']}; border: 1px solid {stroke};
+    selection-background-color: {c['selected']}; selection-color: {c['text']}; padding: 4px;
+    border-radius: {R_CARD}px;
 }}
 QCheckBox {{ spacing: 8px; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: {R_SMALL}px; border: 2px solid {c['text3']}; }}
+QCheckBox::indicator {{ width: 15px; height: 15px; border-radius: {R_SMALL}px; border: 1.5px solid {c['text3']}; }}
 QCheckBox::indicator:hover {{ border-color: {c['text2']}; }}
 QCheckBox::indicator:checked {{ background: {acc}; border-color: {acc}; {tick_css} }}
 QCheckBox::indicator:indeterminate {{ background: {c['surface_hover']}; border-color: {acc}; }}
 QCheckBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{ color: {c['text3']}; }}
 QCheckBox::indicator:disabled {{ border-color: {c['divider']}; }}
-QTreeView#DataView::indicator {{ width: 12px; height: 12px; border-radius: 5px; border: 2px solid {c['text3']}; }}
+QTreeView#DataView::indicator {{ width: 13px; height: 13px; border-radius: {R_SMALL}px; border: 1.5px solid {c['text3']}; }}
 QTreeView#DataView::indicator:checked {{ background: {acc}; border-color: {acc}; {tick_css} }}
 QTreeView#DataView::indicator:indeterminate {{ background: {c['surface_hover']}; border-color: {acc}; }}
 QTreeView#DataView QComboBox {{ padding: 0 8px; min-height: 0; border-radius: {R_SMALL}px; }}
-QSlider::groove:horizontal {{ background: {c['surface']}; height: 4px; border-radius: 2px; }}
+QSlider::groove:horizontal {{ background: {c['text3']}; height: 4px; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {acc}; border-radius: 2px; }}
-QSlider::handle:horizontal {{ background: {c['text']}; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }}
+QSlider::handle:horizontal {{ background: {acc}; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; border: none; }}
 QProgressBar {{ background: {c['surface']}; border: none; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {acc}; border-radius: 2px; }}
 
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
-QScrollBar::handle:vertical {{ background: {c['scroll']}; border-radius: 4px; min-height: 30px; margin: 2px; }}
+QScrollBar:vertical {{ background: transparent; width: 6px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {c['scroll']}; border-radius: 3px; min-height: 30px; margin: 1px; }}
 QScrollBar::handle:vertical:hover {{ background: {c['text3']}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; }}
-QScrollBar::handle:horizontal {{ background: {c['scroll']}; border-radius: 4px; min-width: 30px; margin: 2px; }}
+QScrollBar:horizontal {{ background: transparent; height: 6px; }}
+QScrollBar::handle:horizontal {{ background: {c['scroll']}; border-radius: 3px; min-width: 30px; margin: 1px; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 
 QMenu {{
-    background: {c['card']}; color: {c['text']}; border: 1px solid {c['divider']};
-    border-radius: {R_CARD}px; padding: 6px;
+    background: {c['card']}; color: {c['text']}; border: 1px solid {stroke};
+    border-radius: {R_CARD}px; padding: 4px 0px;
 }}
-QMenu::item {{ padding: 8px 30px 8px 12px; font-size: 13px; border-radius: {R_SMALL}px; }}
-QMenu::item:selected {{ background: {c['hover']}; }}
+QMenu::item {{ padding: 6px 30px 6px 10px; margin: 0px 4px; font-size: 12px; border-radius: {R_SMALL}px; }}
+QMenu::item:selected {{ background: {c['selected']}; }}
 QMenu::item:disabled {{ color: {c['text3']}; }}
-QMenu::separator {{ height: 1px; background: {c['divider']}; margin: 6px 4px; }}
+QMenu::separator {{ height: 1px; background: {c['divider']}; margin: 4px 0px; }}
 
 QMessageBox, QDialog {{ background: {c['bg']}; }}
 QDialog QPushButton {{
-    background: {c['surface']}; color: {c['text']}; border: none; border-radius: {R_CTRL}px;
-    padding: 0px 16px; min-height: {H_CTRL}px; font-weight: 500; min-width: 64px;
+    background: {ctrl}; color: {c['text']}; border: 1px solid {ctrl_border}; border-radius: {R_CTRL}px;
+    padding: 6px 14px; min-height: {H_CTRL}px; font-weight: 400; min-width: 64px;
 }}
-QDialog QPushButton:hover {{ background: {c['surface_hover']}; }}
+QDialog QPushButton:hover {{ background: {ctrl_hover}; }}
 QDialog QPushButton:disabled {{ color: {c['text3']}; }}
 """
 
@@ -459,12 +464,13 @@ class ThemeManager(QObject):
         self._bindings = []  # (weakref(widget), callable)
 
     def apply(self, name: str = None):
-        """name: tema çeşidi kimliği ya da "dark"/"light" (o ailenin son seçilen çeşidi)."""
-        if name in ("dark", "light"):
-            name = prefs.get(name + "_variant") or ("amoled" if name == "dark" else "white")
+        """name: "mica" / "mica_light" ya da "dark" / "light"."""
+        if name == "dark":
+            name = "mica"
+        elif name == "light":
+            name = "mica_light"
         if name in VARIANTS:
             prefs.set("theme", name)
-            prefs.set(VARIANTS[name][2] + "_variant", name)
         app = QApplication.instance()
         if app:
             app.setStyleSheet(stylesheet())

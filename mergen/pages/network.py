@@ -963,7 +963,7 @@ class NetSecTab(Worker):
              "blacklist": "shield"}
     ACTION_URI = {"firewall": "windowsdefender://network", "net_profile": "ms-settings:network-wifi",
                   "set_rdp": "ms-settings:remotedesktop", "settings_proxy": "ms-settings:network-proxy"}
-    ACTION_GO = {"features": ("tweaks", "fixes"), "dns": ("tweaks", "dns"), "scan": ("doctor", "security"),
+    ACTION_GO = {"features": ("tweaks", "fixes"), "dns": ("tweaks", "dns"), "scan": ("security", "security"),
                  "programs": ("programs", "programs")}
 
     def __init__(self, page):
@@ -1134,7 +1134,7 @@ class NetSecTab(Worker):
 class NetworkPage(ProgramsPage):
     key = "network"
     icon = "wifi"
-    TABS = [StatusTab, TestsTab, NetSecTab, InfoTab, RouterTab, NearTab, DevicesTab, HistoryTab]
+    TABS = [StatusTab, TestsTab, InfoTab, RouterTab, NearTab, DevicesTab, HistoryTab]
     PREF_TAB = "network_tab"
     routers = None
 

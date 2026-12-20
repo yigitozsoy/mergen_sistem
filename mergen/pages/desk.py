@@ -277,7 +277,7 @@ class DeskScene(QWidget):
         self.hot = []                # [(QRectF, tür, veri, ipucu)]
         self.sel = None
         self.setMouseTracking(True)
-        self.setMinimumSize(880, 660)
+        self.setMinimumSize(760, 520)       # 1280 × 800 pencerede kaydırmadan sığsın
 
     # ---- veri
     def set_data(self, data):
@@ -707,7 +707,7 @@ class DeskPage(Page):
         dscroll.setWidgetResizable(True)
         dscroll.setFrameShape(QFrame.Shape.NoFrame)
         dscroll.setWidget(self.detail)
-        dscroll.setMinimumWidth(340)
+        dscroll.setMinimumWidth(280)
         dscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self.split = QSplitter(Qt.Orientation.Horizontal)
@@ -800,7 +800,7 @@ class DeskPage(Page):
         self._visible = True
         if not self._sized:
             w = max(1100, self.split.width())
-            self.split.setSizes([int(w * 0.7), int(w * 0.3)])
+            self.split.setSizes([max(760, int(w * 0.72)), w - max(760, int(w * 0.72))])
             self._sized = True
         self.load()
         self.timer.start()
