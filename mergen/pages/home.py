@@ -18,7 +18,7 @@ from .base import Page
 
 SEV = {"crit": "dr_sev_crit", "warn": "dr_sev_warn", "info": "dr_sev_info"}
 # (anahtar, simge, sayfa, sekme)
-QUICK = [("checkup", "shield", "doctor", "checkup"), ("solve", "build", "fix", "fxsolve"),
+QUICK = [("security", "shield", "security", "harden"), ("solve", "build", "fix", "fxsolve"),
          ("internet", "wifi", "network", "netstatus"), ("cleanup", "delete", "cleanup", None),
          ("updates", "download", "programs", "updates"), ("startup", "bolt", "programs", "startup"),
          ("hogs", "show_chart", "doctor", "hogs"), ("report", "copy", "system", None)]
@@ -265,9 +265,7 @@ class HomePage(Page):
             tab.load()
 
     def _quick(self, k, page, tab):
-        if k == "checkup":
-            self._run_checkup()
-        elif k == "report":
+        if k == "report":
             self._open("system")
             p = getattr(self.window(), "pages", {}).get("system")
             if p is not None:

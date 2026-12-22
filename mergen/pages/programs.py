@@ -11,9 +11,10 @@ import winreg
 
 from PyQt6.QtCore import QFileInfo, QObject, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFileIconProvider, QHBoxLayout, QLabel, QMenu,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFileIconProvider, QHBoxLayout, QLabel,
                              QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from .. import actions
 from ..collect.fmt import human_bytes
 from ..config import log_error, prefs
@@ -172,7 +173,7 @@ class SubTab(QWidget):
         r = self.table.row_at(pos)
         if r is None:
             return
-        m = QMenu(self)
+        m = GlassMenu(self)
         self.menu(m, r)
         if not m.isEmpty():
             m.addSeparator()

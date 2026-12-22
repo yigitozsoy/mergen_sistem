@@ -243,7 +243,15 @@ QToolTip {{
     padding: 5px 8px; border-radius: {R_SMALL}px; font-size: 12px;
 }}
 #TitleBar {{ background: {c['bg']}; border: none; }}
-#Wordmark {{ font-size: 13px; font-weight: 600; letter-spacing: 0px; color: {c['text']}; }}
+#TitleText {{ font-size: 12px; font-weight: 400; color: {c['text']}; background: transparent; }}
+QPushButton#CommandBtn {{
+    background: {ctrl}; color: {c['text']}; border: 1px solid {ctrl_border}; border-radius: {R_CTRL}px;
+    padding: 0px 11px 0px 9px; min-height: 28px; max-height: 28px; font-size: 12px; font-weight: 400;
+}}
+QPushButton#CommandBtn:hover {{ background: {ctrl_hover}; }}
+QPushButton#CommandBtn:pressed {{ background: {c['pressed']}; }}
+#StatusBar {{ background: {c['bg']}; border: none; }}
+QLabel#StatusText {{ color: {c['text2']}; font-size: 12px; }}
 
 QToolButton#IconBtn {{ background: transparent; border: none; border-radius: {R_CTRL}px; padding: 0px; }}
 QToolButton#IconBtn:hover {{ background: {c['hover']}; }}
@@ -260,26 +268,22 @@ QToolButton#WinClose:hover {{ background: #e81123; }}
     selection-background-color: #3ea6ff;
 }}
 #SearchBox:focus {{ background: {c['input_bg']}; border: 1px solid {ctrl_border}; border-bottom: 2px solid {acc}; }}
-QToolButton#SearchBtn {{
-    background: transparent; border: none; border-radius: {R_CTRL}px;
-}}
-QToolButton#SearchBtn:hover {{ background: {c['hover']}; }}
 
-#SideBar {{ background: {c['bg']}; }}
+#SideBar {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: 10px; }}
 QToolButton#NavBtn {{
     background: transparent; border: none; border-radius: {R_CTRL}px;
     padding: 8px 0px 6px 0px; font-size: 10px; color: {c['text2']};
 }}
 QToolButton#NavBtn:hover {{ background: {c['hover']}; color: {c['text']}; }}
-QToolButton#NavBtn:checked {{ background: {c['selected']}; color: {c['text']}; font-weight: 600; }}
+QToolButton#NavBtn:checked {{ background: transparent; color: {c['text']}; font-weight: 600; }}
 
-#PageTitle {{ font-size: 18px; font-weight: 600; letter-spacing: -0.2px; }}
 #Secondary {{ color: {c['text2']}; font-size: 12px; }}
 #EmptyHint {{ color: {c['text3']}; font-size: 13px; }}
 #Card {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
 #Divider {{ background: {c['divider']}; }}
 #CardTitle {{ font-size: 14px; font-weight: 600; }}
 #GroupTitle {{ font-size: 12px; font-weight: 600; color: {c['text2']}; padding-top: 6px; }}
+#RowTitle {{ font-size: 13px; font-weight: 600; color: {c['text']}; }}
 #Badge {{
     background: {ctrl}; color: {c['text2']}; border: 1px solid {stroke}; border-radius: {R_BADGE}px;
     padding: 1px 8px; font-size: 11px; font-weight: 600;
@@ -308,6 +312,7 @@ QTreeView#DataView {{
 }}
 QTreeView#DataView::item {{ padding: 3px 4px; border: none; border-radius: {R_SMALL}px; }}
 QTreeView#DataView::item:hover {{ background: {c['hover']}; }}
+QTreeView#DataView::branch:selected {{ background: {c['selected']}; }}
 QTreeView#DataView::item:selected {{ background: {c['selected']}; color: {c['text']}; }}
 QTreeView#DataView QHeaderView {{ background: transparent; border: none; }}
 QTreeView#DataView QHeaderView::section {{
@@ -350,26 +355,34 @@ QPushButton#LinkBtn {{
     border-radius: {R_CTRL}px; padding: 0px 10px; min-height: 26px; max-height: 26px; font-weight: 600; font-size: 12px;
 }}
 QPushButton#LinkBtn:hover {{ background: {c['hover']}; color: {c['text']}; }}
-#SecTile {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
+#SecTile {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CTRL}px; }}
 #SecTile:hover {{ background: {c['hover']}; }}
-#SecTile[open="true"] {{ background: {c['selected']}; border: 1px solid {ctrl_border}; }}
+#SecTile[open="true"] {{ border-bottom-left-radius: 0px; border-bottom-right-radius: 0px; }}
+#Card[attached="true"] {{
+    border-top: none; border-radius: 0px;
+    border-bottom-left-radius: {R_CTRL}px; border-bottom-right-radius: {R_CTRL}px;
+}}
+#SetRow {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CTRL}px; }}
+#SetRow:focus {{ border: 1px solid {c['text2']}; }}
+#SetRowHead {{ background: transparent; border: none; border-radius: {R_CTRL}px; }}
+#SetRowHead[click="true"]:hover {{ background: {c['hover']}; }}
+#SetRowBody {{ background: transparent; border: none; border-top: 1px solid {stroke}; }}
+#RowName {{ font-size: 13px; color: {c['text']}; }}
 #SectionHead {{ font-size: 14px; font-weight: 600; }}
 #SumTile {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
 #SumValue {{ font-size: 14px; font-weight: 600; }}
-#SubNavBar {{ background: {c['bg']}; }}
 QPushButton#SubNav {{
-    background: transparent; color: {c['text2']}; border: none; border-bottom: 2px solid transparent;
-    border-radius: 0px; padding: 0px 10px; min-height: 32px; max-height: 32px; font-size: 13px; font-weight: 500;
+    background: transparent; color: {c['text2']}; border: none; border-radius: 6px;
+    padding: 0px 13px; min-height: 26px; max-height: 26px; font-size: 12px; font-weight: 500;
 }}
 QPushButton#SubNav:hover {{ color: {c['text']}; }}
-QPushButton#SubNav:checked {{ color: {c['text']}; font-weight: 600; border-bottom: 2px solid {acc}; }}
+QPushButton#SubNav:checked {{ color: {c['text']}; }}
 QPushButton#QuickBtn {{
     background: {ctrl}; color: {c['text']}; border: 1px solid {ctrl_border}; text-align: left;
     border-radius: {R_CARD}px; padding: 0px 14px; min-height: 48px; font-weight: 500;
 }}
 QPushButton#QuickBtn:hover {{ background: {ctrl_hover}; }}
 #HomeScore {{ font-size: 40px; font-weight: 700; letter-spacing: -1px; min-width: 86px; }}
-#Palette {{ background: {card_bg}; border: 1px solid {stroke}; border-radius: {R_CARD}px; }}
 QLineEdit#PaletteEdit {{ font-size: 13px; min-height: {H_BIG}px; border-radius: {R_CTRL}px; padding: 0px 12px; }}
 QListWidget#PaletteList {{ background: transparent; border: none; outline: 0; }}
 QListWidget#PaletteList::item {{ border-radius: {R_SMALL}px; }}
@@ -441,6 +454,7 @@ QMenu {{
     background: {c['card']}; color: {c['text']}; border: 1px solid {stroke};
     border-radius: {R_CARD}px; padding: 4px 0px;
 }}
+QMenu#GlassMenu {{ background: transparent; border: none; padding: 5px 1px; }}
 QMenu::item {{ padding: 6px 30px 6px 10px; margin: 0px 4px; font-size: 12px; border-radius: {R_SMALL}px; }}
 QMenu::item:selected {{ background: {c['selected']}; }}
 QMenu::item:disabled {{ color: {c['text3']}; }}

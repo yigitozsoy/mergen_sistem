@@ -115,7 +115,7 @@ class HardenTab(Worker):
         ic = QLabel()
         ic.setPixmap(icons.pixmap(GROUP_ICON.get(g, "shield"), color("text2"), 18))
         h.addWidget(ic)
-        h.addWidget(StatusTab._label(harden.group_title(g), "GroupTitle"), 1)
+        h.addWidget(StatusTab._label(harden.group_title(g), "RowTitle"), 1)
         h.addWidget(StatusTab._label(t("hd_count", good=sum(i["sev"] == "ok" for i in items), total=len(items)), "Secondary"))
         lay.addLayout(h)
         for i in items:

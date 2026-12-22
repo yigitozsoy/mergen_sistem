@@ -1,11 +1,11 @@
-"""Ana pencere: çerçevesiz (Windows Snap korunur), üst çubuk, solda grup çubuğu (nav.GROUPS), sağda grubun sayfa
-sekmeleri + sayfalar. Ctrl+K komut paleti her sayfa / alt sekme / eylemde arar."""
+"""Ana pencere: çerçevesiz (Windows Snap korunur), üst çubuk, solda yüzen grup paneli (nav.GROUPS), sağda
+grubun sayfa seçicisi + arama + sayfalar, altta durum satırı. Ctrl+K komut paleti her sayfa / alt sekme / eylemde arar."""
 import ctypes
 from ctypes import wintypes
 
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QCursor, QIcon, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
+from PyQt6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLineEdit, QMainWindow, QMessageBox, QPushButton, QSplitter,
                              QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from . import __version__, nav as navmodel
@@ -13,6 +13,8 @@ from .config import asset, log_error, prefs
 from .i18n import LANGS, t
 from .pages import PAGES
 from .theme import ACCENTS, VARIANTS, current_name, current_variant, theme, variant_label
+from .glass import GlassMenu, GlassSwitch
+from .statusbar import StatusBar
 from .titlebar import TitleBar
 
 user32 = ctypes.windll.user32
@@ -44,7 +46,7 @@ class NavButton(QToolButton):
         self.setCheckable(True)
         self.setText(text)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.setFixedSize(68, 56)
+        self.setFixedSize(70, 54)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         theme.icon(self, icon_name, "text", 20)
@@ -77,7 +79,7 @@ class MainWindow(QMainWindow):
         self.titlebar.theme_clicked.connect(self.toggle_theme)
         self.titlebar.palette_clicked.connect(self.open_palette)
         self.titlebar.prefs_clicked.connect(self.show_prefs_menu)
-        self.titlebar.search_changed.connect(self._on_search)
+        self.titlebar.console_clicked.connect(self.toggle_console)
         v.addWidget(self.titlebar)
 
         body = QHBoxLayout()
@@ -85,12 +87,16 @@ class MainWindow(QMainWindow):
         body.setSpacing(0)
         v.addLayout(body, 1)
 
-        side = QWidget()
-        side.setObjectName("SideBar")
-        side.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        side.setFixedWidth(88)
+        # kamug'un klasör paneli gibi kenardan boşluklu, yüzen yuvarlak panel
+        self.rail = QFrame()
+        self.rail.setObjectName("SideBar")
+        self.rail.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.rail.setFixedWidth(84)
+        rl = QVBoxLayout(self.rail)
+        rl.setContentsMargins(1, 1, 1, 1)
+        side = self.side = GlassSwitch(track=False)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(8, 4, 8, 8)
+        sl.setContentsMargins(6, 7, 6, 7)
         sl.setSpacing(4)
         # Küçük ekranda sekmeler kaydırılır; yoksa çubuğun boyu pencereyi ekrandan taşırıyordu
         nav = QScrollArea()
@@ -99,21 +105,38 @@ class MainWindow(QMainWindow):
         nav.setWidgetResizable(True)
         nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        nav.setFixedWidth(88)
         nav.setWidget(side)
         self.nav_scroll = nav
-        body.addWidget(nav)
+        rl.addWidget(nav)
+        rw = QVBoxLayout()
+        rw.setContentsMargins(12, 6, 6, 4)
+        rw.addWidget(self.rail)
+        body.addLayout(rw)
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
         body.addLayout(right, 1)
-        # grubun sayfaları: ince sekme satırı (sayfanın kendi çiplerinden ayrı görünsün diye alt çizgili)
-        self.subnav = QWidget()
-        self.subnav.setObjectName("SubNavBar")
+        # araç satırı: solda grubun sayfaları (kayan cam seçici), sağda bu sayfada arama
+        self.toolbar = QWidget()
+        tl = QHBoxLayout(self.toolbar)
+        tl.setContentsMargins(14, 6, 20, 4)
+        tl.setSpacing(12)
+        self.subnav = GlassSwitch()
         sn = QHBoxLayout(self.subnav)
-        sn.setContentsMargins(26, 10, 26, 0)
-        sn.setSpacing(4)
-        right.addWidget(self.subnav)
+        sn.setContentsMargins(3, 3, 3, 3)
+        sn.setSpacing(2)
+        tl.addWidget(self.subnav)
+        tl.addStretch(1)
+        self.search = QLineEdit()
+        self.search.setObjectName("SearchBox")
+        self.search.setFixedHeight(32)
+        self.search.setMinimumWidth(130)
+        self.search.setMaximumWidth(260)
+        self.search.setClearButtonEnabled(True)
+        self.search.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.search.textChanged.connect(self._on_search)
+        tl.addWidget(self.search, 2)
+        right.addWidget(self.toolbar)
         self.stack = QStackedWidget()
         # içerik + (açılınca) alttaki konsol çekmecesi; çekmece ilk açılışta kurulur
         self.split = QSplitter(Qt.Orientation.Vertical)
@@ -121,6 +144,8 @@ class MainWindow(QMainWindow):
         self.split.setHandleWidth(6)
         self.split.addWidget(self.stack)
         right.addWidget(self.split, 1)
+        self.status = StatusBar()
+        v.addWidget(self.status)
         self.console = None
 
         # Sayfalar ilk açıldıklarında kurulur (açılış hızlı kalsın)
@@ -154,12 +179,10 @@ class MainWindow(QMainWindow):
                 self.subgroup.addButton(sb)
                 sn.addWidget(sb)
                 self.nav[key] = sb
-        sn.addStretch(1)
         sl.addStretch(1)
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
         for ks in ("Ctrl+`", "Ctrl+J"):          # Türkçe klavyede ` zor: Ctrl+J de açar (VS Code gibi)
             QShortcut(QKeySequence(ks), self, activated=self.toggle_console)
-        self.titlebar.search.setToolTip(t("palette_tip"))
 
         self.current = None
         self._restore_geometry()
@@ -201,8 +224,13 @@ class MainWindow(QMainWindow):
             b.setVisible(key in vis)
             b.setChecked(key == self.current)
         self.subnav.setVisible(len(vis) > 1)
+        self.toolbar.setVisible(self.current != "home")     # ana sayfada süzülecek liste yok
+        same = g == getattr(self, "_nav_group", None)
+        self._nav_group = g
+        self.subnav.set_current(self.nav.get(self.current), animate=same)
         if g in self.group_nav:
             self.group_nav[g].setChecked(True)
+            self.side.set_current(self.group_nav[g])
 
     def open_page(self, key, tab=None):
         """Sayfayı (ve varsa alt sekmesini) aç — bulgular, ana sayfa ve palet bunu kullanır."""
@@ -310,11 +338,12 @@ class MainWindow(QMainWindow):
             prefs.set("last_sub_" + g, key)
             self.nav_scroll.ensureWidgetVisible(self.group_nav[g], 0, 8)
         self.stack.setCurrentWidget(p)
-        tb = self.titlebar
-        tb.set_search_hint(p.label())
-        tb.search.blockSignals(True)
-        tb.search.setText(self.filters.get(key, ""))
-        tb.search.blockSignals(False)
+        self.titlebar.set_page_title(p.heading())
+        self.status.set_info(p.info())
+        self.search.setPlaceholderText(t("search_placeholder", page=p.label()))
+        self.search.blockSignals(True)
+        self.search.setText(self.filters.get(key, ""))
+        self.search.blockSignals(False)
         p.on_shown()
         prefs.set("last_page", key)
 
@@ -329,7 +358,7 @@ class MainWindow(QMainWindow):
         theme.apply("light" if current_name() == "dark" else "dark")
 
     def build_prefs_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         tm = m.addMenu(t("theme"))
         g = QActionGroup(tm)
         cur = current_variant()
@@ -365,8 +394,6 @@ class MainWindow(QMainWindow):
             a.setChecked(navmodel.mode() == md)
             a.setActionGroup(g4)
             a.triggered.connect(lambda _c=False, x=md: self.set_ui_mode(x))
-        m.addAction(t("palette_open")).triggered.connect(self.open_palette)
-        m.addAction(t("console_open")).triggered.connect(self.toggle_console)
         m.addAction(t("mcp_menu")).triggered.connect(self.show_mcp_setup)
         m.addSeparator()
         from . import tray

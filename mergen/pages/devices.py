@@ -8,9 +8,10 @@ import threading
 
 from PyQt6.QtCore import QObject, QSortFilterProxyModel, Qt, pyqtSignal
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                              QScrollArea, QSplitter, QTreeView, QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from .. import actions, icons
 from ..config import log_error, prefs
 from ..i18n import t
@@ -405,7 +406,7 @@ class DevicesPage(Page):
         r = self.proxy.index(idx.row(), 0, idx.parent()).data(RowRole) if idx.isValid() else None
         if r is None:
             return
-        m = QMenu(self)
+        m = GlassMenu(self)
 
         def add(key, fn, on=True):
             a = m.addAction(t(key))

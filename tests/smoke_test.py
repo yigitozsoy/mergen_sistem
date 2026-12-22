@@ -561,12 +561,12 @@ for _ in range(100):
 check("cihaz sekmesi: güç planı seçili", dp.cb_plan.currentIndex() >= 0)
 check("cihaz sekmesi gizliyken okumaz", not dp.timer.isActive())
 w.show_page("system")
-w.titlebar.search.setText("intel")
+w.search.setText("intel")
 check("arama sekmeye gider", w.pages["system"].filter_text == "intel")
 w.show_page("programs")
-check("arama sekme başına", w.titlebar.search.text() == "" and w.pages["programs"].filter_text == "")
+check("arama sekme başına", w.search.text() == "" and w.pages["programs"].filter_text == "")
 w.show_page("system")
-check("arama geri gelir", w.titlebar.search.text() == "intel")
+check("arama geri gelir", w.search.text() == "intel")
 
 sp = w.pages["system"]
 deadline = time.time() + 60
@@ -575,17 +575,17 @@ while sp._running and time.time() < deadline:      # arka plan okuması bitsin (
     time.sleep(0.02)
 check("sistem sekmesi doldu", not sp._running and sp.cards["cpu"].data is not None)
 check("önbellek yazıldı", os.path.exists(os.path.join(os.environ["MERGEN_DATA_DIR"], "cache", "system.json")))
-w.titlebar.search.setText("")
+w.search.setText("")
 app.processEvents()
 check("kişisel bilgiler varsayılan gizli", sp.show_personal is False and any(
     v.hidden() for v in sp.cards["general"].values))
-w.titlebar.search.setText("Yonga seti")
+w.search.setText("Yonga seti")
 app.processEvents()
 check("arama: yalnızca eşleşen kart", sp.cards["board"].wanted and not sp.cards["memory"].wanted)
-w.titlebar.search.setText("bulunamayacak-metin-xyz")
+w.search.setText("bulunamayacak-metin-xyz")
 app.processEvents()
 check("arama: eşleşme yoksa not", not sp.no_match.isHidden())
-w.titlebar.search.setText("")
+w.search.setText("")
 from PyQt6.QtGui import QGuiApplication  # noqa: E402
 serial = next(r["v"] for r in sp.cards["general"].data["rows"] if r["k"] == "lbl_serial")
 sp.cards["general"].copy()
@@ -626,12 +626,12 @@ check("kutucuğa tıklayınca kart açılır", _gc.expanded and "general" in pre
 _gc.set_expanded(False)
 app.processEvents()
 check("kart kapanınca gizlenir", _gc.isHidden() and "general" not in prefs.get("system_expanded"))
-w.titlebar.search.setText("Seri")
+w.search.setText("Seri")
 app.processEvents()
 check("arama: kutucuklar gizli, eşleşen satır görünür", any(not _l.isHidden() for _b in _gc.blocks for _l, _v in _b[2]
                                                          if "Seri" in _l.text()) and not _gc.isHidden()
       and sp.tiles["general"].isHidden() and sp.summary.isHidden())
-w.titlebar.search.setText("")
+w.search.setText("")
 app.processEvents()
 check("arama bitince kart yine kapalı", _gc.isHidden() and not sp.tiles["general"].isHidden())
 sp.toggle_all()
@@ -692,10 +692,10 @@ if helper_client.helper_path():
           and svc.c.last_info.get("version"))
     check("sensörler sekmesi doldu", len(sp_.items) > 0 and sp_.model.rowCount() > 0)
     check("sınırlı modda açıklama görünür", svc.c.last_info.get("admin") or not sp_.banner.isHidden())
-    w.titlebar.search.setText("bulunamayacak-sensor-xyz")
+    w.search.setText("bulunamayacak-sensor-xyz")
     app.processEvents()
     check("sensör araması", sp_.proxy.rowCount() == 0)
-    w.titlebar.search.setText("")
+    w.search.setText("")
     w.show_page("system")
     app.processEvents()
     check("gizli sekmede abonelik biter", not svc.c._want)
@@ -794,11 +794,11 @@ check("sağlık olayları okunur", isinstance(hp.tab("events").table.rows(), lis
 w.show_page("programs")
 pg.show_tab("programs")
 first = pg.tab("programs").table.rows()[0]["name"]
-w.titlebar.search.setText(first)
+w.search.setText(first)
 app.processEvents()
 pt = pg.tab("programs")
 check("programlarda arama", 0 < pt.table.visible_count() < len(pt.table.rows()))
-w.titlebar.search.setText("")
+w.search.setText("")
 pg.show_tab("services")
 check("alt sekme hatırlanır", prefs.get("programs_tab") == "services")
 # Aygıtlar sekmesi (Aygıt Yöneticisi): ağaç dolar, sorunlu süzgeci, ayrıntı paneli ve sürücü bağlantıları (açılmaz)
@@ -951,10 +951,10 @@ while pp.model.rowCount() == 0 and time.time() < deadline:
     app.processEvents()
     time.sleep(0.05)
 check("görev yöneticisi doldu", pp.model.rowCount() == 3 and len(pp.model.rows) > 20)
-w.titlebar.search.setText(os.path.basename(sys.executable))
+w.search.setText(os.path.basename(sys.executable))
 app.processEvents()
 check("görev yöneticisi araması", 0 < pp.proxy.rowCount() <= 3)
-w.titlebar.search.setText("")
+w.search.setText("")
 w.show_page("performance")
 pf = w.pages["performance"]
 deadline = time.time() + 10
@@ -1092,22 +1092,42 @@ while dkp.data is None and time.time() < deadline:
     app.processEvents()
     time.sleep(0.05)
 check("cihazlar sayfası doldu", dkp.data is not None and isinstance(dkp.data.get("external"), list))
-check("masa: her cihaz için kart", len(dkp.scene.cards) == len(dkp.data["external"]))
+
+
+
+def dev_ids():
+    return {r.dev["id"] for r in dkp.rows.values() if r.dev}
+
+
+check("cihazlar: her cihaz ve giriş için satır", dev_ids() == {d["id"] for d in dkp.data["external"]}
+      and sum(k[0] == "port" for k in dkp.rows) == len(dkp.data["ports"]))
 app.processEvents()
-dkp.scene.repaint()
-check("masa: bilgisayar parçaları tıklanabilir", {h[1] for h in dkp.scene.hot} >= {"screen", "internal"})
-for kind_, pl_ in [("screen", None), ("wifi", None), ("bluetooth", None), ("internal", "keyboard"),
-                   ("internal", "touchpad")] + [("device", d) for d in dkp.data["external"]] +         [("port", x) for x in dkp.data["ports"]]:
-    dkp.show_detail(kind_, pl_)
+check("cihazlar: bilgisayar parçaları satır olarak", ("screen", None) in dkp.rows
+      and {("internal", p_) for p_ in dk.INTERNAL_ICON if dkp.data["internal"].get(p_)} <= set(dkp.rows))
+bodies_ = {}
+for key_, row_ in list(dkp.rows.items()):
+    row_.toggled.emit()
     app.processEvents()
-check("masa: her ayrıntı paneli açılır", dkp.dlay.count() > 1)
+    bodies_[key_] = dkp.current == key_ and row_.is_open and row_.body.count() > 0 \
+        and sum(r.is_open for r in dkp.rows.values()) == 1
+check("cihazlar: her satır açılır, aynı anda tek satır açık", bodies_ and all(bodies_.values()))
+last_ = dkp.rows[dkp.current]
+n_ = last_.body.count()
+dkp._refresh_manual()
+check("cihazlar: tazeleme açık satırı kapatmaz", dkp.rows.get(dkp.current) is last_ and last_.is_open
+      and last_.body.count() == n_)
+last_.toggled.emit()
+check("cihazlar: ikinci tıklama kapatır", dkp.current is None and not last_.is_open and last_.body.count() == 0)
+dkp.show_detail("screen", None)
 dkp.on_hidden()
 check("masa: gizlenince canlı parçalar durur", not dkp.live and not dkp.timer.isActive())
-check("masa: ad süzgeci", (dkp.set_filter("zzzz-yok"), all(not c.isVisible() for c in dkp.scene.cards))[1])
+check("masa: ad süzgeci", (dkp.set_filter("zzzz-yok"), all(r.isHidden() for r in dkp.rows.values())
+                                and not dkp.no_match.isHidden() and all(h.isHidden() for h, _k in dkp._heads))[1])
 dkp.set_filter("")
+check("cihazlar: süzgeç kalkınca satırlar döner", not any(r.isHidden() for r in dkp.rows.values()))
 check("Clevo yazma çağrısı yalnızca klavye ışığında", "SetDCHU_Data" not in open(dk.__file__, encoding="utf-8").read())
 
-# ---- masa: bediz, elle eklenenler, gizleme (yalnızca şema; 3B kaldırıldı)
+# ---- masa: bediz, elle eklenenler, gizleme (düz satırlar; 3B ve şema çizimi kaldırıldı)
 check("3B kalıntısı yok", not os.path.exists(os.path.join(ROOT, "mergen", "desk3d"))
       and not os.path.exists(os.path.join(ROOT, "mergen", "widgets", "scene3d.py"))
       and not os.path.exists(os.path.join(ROOT, "mergen", "widgets", "laptop3d.py")))
@@ -1117,30 +1137,43 @@ while (dkp._busy or not any(d["id"].startswith("bediz:") for d in dkp.data["exte
         and time.time() < deadline:
     app.processEvents()
     time.sleep(0.05)
-cards_ = {c.dev["id"] for c in dkp.scene.cards}
+cards_ = dev_ids()
 check("masa: bediz yazıcıları kart olarak", {"bediz:A1TEST0001", "bediz:P1STEST002"} <= cards_)
 it_ = dk.add_manual_item("printer3d", "Elle P1S", "P1S")
 dkp._refresh_manual()
 mid_ = "manual:" + it_["id"]
-check("masa: elle eklenen öğe sahnede", any(c.dev["id"] == mid_ for c in dkp.scene.cards))
+check("masa: elle eklenen öğe listede", mid_ in dev_ids())
 dkp.show_detail("device", next(d for d in dkp.data["external"] if d["id"] == mid_))
 dkp.show_detail("device", next(d for d in dkp.data["external"] if d["id"] == "bediz:A1TEST0001"))
 check("masa: 3B yazıcı ayrıntısı açılır", dkp.dlay.count() > 3)
 dk.remove_manual_item(mid_)
 dkp._refresh_manual()
 check("masa: elle eklenen öğe kaldırılır", not prefs.get("desk_items")
-      and not any(c.dev["id"] == mid_ for c in dkp.scene.cards))
+      and mid_ not in dev_ids())
 ext0_ = next((d for d in dkp.data["external"] if not d.get("manual")), None)
 if ext0_:
     dkp._hide(ext0_)
     check("masa: cihaz gizlenir", ext0_["id"] in prefs.get("desk_hidden")
-          and not any(c.dev["id"] == ext0_["id"] for c in dkp.scene.cards))
+          and ext0_["id"] not in dev_ids())
 dkp._reset_desk()
 check("masa: sıfırla", not prefs.get("desk_hidden")
-      and (not ext0_ or any(c.dev["id"] == ext0_["id"] for c in dkp.scene.cards)))
+      and (not ext0_ or ext0_["id"] in dev_ids()))
+sp_ = dk.row_specs({"external": [
+    {"id": "a", "kind": "mouse", "name": "Fare", "connection": "bluetooth", "connected": True, "battery": 80},
+    {"id": "b", "kind": "keyboard", "name": "Klavye", "connection": "bluetooth", "connected": False},
+    {"id": "c", "kind": "speaker", "name": "Hoparlör", "connection": "usb", "connected": True, "problem": 28},
+    {"id": "d", "kind": "optical", "name": "DVD", "connection": "usb", "connected": True}]})
+check("cihazlar: bölümler ve durum noktaları", [(x[0], x[2], x[7]) for x in sp_] == [
+    ("top", None, "ok"), ("input", "a", "ok"), ("input", "b", None), ("audio", "c", "warn"), ("others", "d", "ok")]
+    and "%80" in sp_[1][6] and dk.row_specs({}) == [])
+from mergen import glass as GL  # noqa: E402
+gm_ = GL.GlassMenu("x")
+gm_.addMenu("alt").addAction("a")
+check("cam menü: alt menü de cam", isinstance(gm_.actions()[0].menu(), GL.GlassMenu) and not gm_.grab().isNull())
+check("durum çubuğu ve başlık sayfayı izler", w.status is not None and dkp.info() and dkp.heading())
 w.show_page("system")
 
-w.titlebar.search.setText("intel")
+w.search.setText("intel")
 w.toggle_theme()
 check("tema düğmesi açığa geçer", T.current_variant() == "mica_light" and prefs.get("theme") == "mica_light")
 w.toggle_theme()

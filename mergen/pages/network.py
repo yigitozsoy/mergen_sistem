@@ -8,8 +8,9 @@ import threading
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QMenu, QScrollArea, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from .. import actions, icons, netwatch
 from ..collect import netview as V
 from ..config import log_error, prefs
@@ -327,7 +328,7 @@ class StatusTab(Worker):
             or next((x for x in d.get("adapters", []) if not x["virtual"]), None)
 
     def fix_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         a = self._primary()
         w = (self.result or {}).get("data", {}).get("wifi")
         for key, fn, on in (
@@ -1055,7 +1056,7 @@ class NetSecTab(Worker):
         ic = QLabel()
         ic.setPixmap(icons.pixmap(self.ICONS.get(x["key"], "info"), color("text2"), 18))
         h.addWidget(ic)
-        h.addWidget(StatusTab._label(x["title"], "GroupTitle"), 1)
+        h.addWidget(StatusTab._label(x["title"], "RowTitle"), 1)
         b = QLabel(t("dr_sev_" + x["sev"]))
         b.setObjectName("Badge" if x["sev"] in ("crit", "warn") else "Secondary")
         h.addWidget(b)
@@ -1084,7 +1085,7 @@ class NetSecTab(Worker):
         ic = QLabel()
         ic.setPixmap(icons.pixmap("plug", color("text2"), 18))
         h.addWidget(ic)
-        h.addWidget(StatusTab._label(t("ns_listen", n=len(rows)), "GroupTitle"), 1)
+        h.addWidget(StatusTab._label(t("ns_listen", n=len(rows)), "RowTitle"), 1)
         lay.addLayout(h)
         lay.addWidget(StatusTab._label(t("ns_listen_note"), "Secondary"))
         g = QGridLayout()

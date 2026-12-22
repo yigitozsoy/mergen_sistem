@@ -6,9 +6,10 @@ import os
 from PyQt6.QtCore import QSortFilterProxyModel, Qt
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
-                             QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton, QSpinBox,
+                             QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QSpinBox,
                              QSystemTrayIcon, QTreeView, QVBoxLayout)
 
+from ..glass import GlassMenu
 from .. import actions, helper_client
 from ..config import prefs
 from ..i18n import is_tr, t
@@ -349,7 +350,7 @@ class SensorsPage(Page):
         self.view.expandAll()             # süzgeç değişince gizlenip geri gelen dallar kapalı kalmasın
 
     def show_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         gm = m.addMenu(t("sensor_groups"))
         cur = groups()
         for g in GROUPS:
@@ -405,7 +406,7 @@ class SensorsPage(Page):
         src = self.proxy.mapToSource(idx.siblingAtColumn(0))
         name = src.data()
         value = self.proxy.mapToSource(idx.siblingAtColumn(1)).data()
-        m = QMenu(self)
+        m = GlassMenu(self)
         m.addAction(t("copy")).triggered.connect(lambda: actions.copy(f"{name}\t{value}" if value else name))
         m.addAction(t("expand_all")).triggered.connect(self.view.expandAll)
         m.addAction(t("collapse_all")).triggered.connect(self.view.collapseAll)

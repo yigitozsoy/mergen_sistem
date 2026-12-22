@@ -1,4 +1,4 @@
-"""Sekme sayfalarının ortak tabanı: başlık, açıklama, arama süzgeci ve görünürlük kancaları."""
+"""Sekme sayfalarının ortak tabanı: ad, açıklama, arama süzgeci ve görünürlük kancaları."""
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
@@ -18,16 +18,8 @@ class Page(QWidget):
         super().__init__(parent)
         self.filter_text = ""
         self.root = QVBoxLayout(self)
-        self.root.setContentsMargins(28, 18, 28, 20)
+        self.root.setContentsMargins(14, 6, 20, 4)
         self.root.setSpacing(4)
-        self.title = QLabel(t("title_" + self.key))
-        self.title.setObjectName("PageTitle")
-        self.root.addWidget(self.title)
-        self.desc = QLabel(t("desc_" + self.key))
-        self.desc.setObjectName("Secondary")
-        self.desc.setWordWrap(True)
-        self.root.addWidget(self.desc)
-        self.root.addSpacing(12)
         self.build()
 
     def build(self):
@@ -42,6 +34,16 @@ class Page(QWidget):
         """Alt sekmeler [(anahtar, ad)] — komut paleti için. TABS'lı sayfalar (Programlar gibi) kendiliğinden."""
         pre = getattr(cls, "TAB_PREFIX", "sub_")
         return [(c.key, t(pre + c.key)) for c in getattr(cls, "TABS", None) or []]
+
+    @classmethod
+    def heading(cls):
+        """Üst çubuğun ortasındaki ad."""
+        return t("title_" + cls.key)
+
+    @classmethod
+    def info(cls):
+        """Alttaki durum satırındaki açıklama."""
+        return t("desc_" + cls.key)
 
     def label(self):
         return t("page_" + self.key)

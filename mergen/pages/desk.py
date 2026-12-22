@@ -1,28 +1,29 @@
-"""Sekme — Cihazlar: masadan bakıyormuş gibi bir çalışma ortamı. Ortada dizüstü / bilgisayar silüeti (kamera,
-mikrofonlar, ekran, klavye, dokunmatik yüzey, yan girişler), çevresinde bağlı cihazların kartları ve kartlardan
-bilgisayara giden bağlantı çizgileri (düz = kablo, kesikli = Bluetooth / 2.4 GHz / ağ). Bir karta, girişe ya da
-silüetin bir parçasına tıklayınca sağda ayrıntı + ayarlar açılır (ses düzeyi ve deneme, mikrofon düzeyi, kamera
-önizlemesi, fare / klavye hızı, klavye ışığı, Wi-Fi sinyali, giriş sürümleri, sürücü / üretici yazılımı).
+"""Sekme — Cihazlar: Windows Ayarları'nın "Cihazlar" sayfası gibi düz, gruplu satırlar. Üstte Bluetooth, Wi-Fi ve
+cihaz ekleme; altında Giriş, Ses, Ekran ve kamera, Yazıcılar, Diğer cihazlar, Bu bilgisayar (dahili parçalar) ve
+Girişler. Satıra tıklayınca ayrıntı + ayarlar satırın altında açılır (ses düzeyi ve deneme, mikrofon düzeyi, kamera
+önizlemesi, fare / klavye hızı, klavye ışığı, Wi-Fi sinyali, giriş sürümleri, sürücü / üretici yazılımı); aynı anda
+tek satır açıktır.
 
-bediz'in 3B yazıcı durum dosyaları salt okunur eklenir; Windows'un göremediği şeyler "Masaya ekle" ile elle eklenir
-(tercih: desk_items); gizlenen cihazlar desk_hidden'da.
-
-Girişlerin gövdenin hangi yanında olduğu Windows'a bildirilmez → yerleşim şematiktir. Veriler arka planda toplanır."""
+bediz'in 3B yazıcı durum dosyaları salt okunur eklenir; Windows'un göremediği şeyler "Cihaz ekle" ile elle eklenir
+(tercih: desk_items); gizlenen cihazlar desk_hidden'da. Veriler arka planda toplanır; 15 sn'lik tazeleme açık satırı
+kapatmaz ve yeniden kurmaz."""
 import os
 import threading
 import time
 import uuid
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QScrollArea,
-                             QSlider, QSplitter,
-                             QToolTip, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QPushButton, QScrollArea,
+                             QSlider, QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from .. import actions, icons
 from ..config import log_error, prefs
 from ..i18n import t
-from ..theme import R_CARD, R_SMALL, color, theme
+from ..theme import R_SMALL, color
+from ..widgets import IconButton
+from ..widgets.rows import GAP, SettingRow, section_head
 from .base import Page
 
 KIND_ICON = {"monitor": "monitor_icon", "camera": "camera", "headset": "headset", "speaker": "speaker",
@@ -30,18 +31,18 @@ KIND_ICON = {"monitor": "monitor_icon", "camera": "camera", "headset": "headset"
              "phone": "phone", "hub": "hub", "printer": "printer", "printer3d": "printer", "tv": "tv",
              "optical": "volume_disk", "dock": "hub", "tablet": "touchpad", "vr": "visibility", "router": "network",
              "macropad": "keyboard", "lamp": "sun", "cardreader": "sd_card", "other": "usb"}
-ZONE = {"monitor": "top", "camera": "top", "tv": "top", "headset": "left", "speaker": "left", "microphone": "left",
-        "phone": "left", "mouse": "right", "gamepad": "right", "storage": "right", "hub": "right",
-        "keyboard": "bottom", "printer": "bottom", "printer3d": "bottom", "optical": "right", "dock": "right",
-        "tablet": "bottom", "vr": "left", "router": "top", "macropad": "bottom", "lamp": "top", "cardreader": "right",
-        "other": "bottom"}
-PORT_SHORT = {"usb_a": "USB-A", "usb_c": "USB-C", "thunderbolt": "TB", "hdmi": "HDMI", "dp": "DP", "minidp": "mDP",
-              "audio": "3.5", "mic": "MIC", "sd": "SD", "lan": "LAN", "other": "•"}
+GROUPS = (("input", ("mouse", "keyboard", "gamepad", "macropad", "tablet")),
+          ("audio", ("headset", "speaker", "microphone")),
+          ("video", ("monitor", "tv", "camera", "vr")),
+          ("printers", ("printer", "printer3d")),
+          ("others", ()))                       # kalan her tür
+INTERNAL_ICON = {"camera": "camera", "microphone": "mic", "keyboard": "keyboard", "touchpad": "touchpad"}
+PORT_ICON = {"hdmi": "monitor_icon", "dp": "monitor_icon", "minidp": "monitor_icon", "lan": "ethernet",
+             "audio": "headset", "mic": "mic", "sd": "sd_card", "usb_a": "usb", "usb_c": "usb", "thunderbolt": "bolt"}
 SETTINGS = {"mouse": "ms-settings:mousetouchpad", "keyboard": "ms-settings:typing", "headset": "ms-settings:sound",
             "speaker": "ms-settings:sound", "microphone": "ms-settings:sound", "camera": "ms-settings:camera",
             "monitor": "ms-settings:display", "printer": "ms-settings:printers", "phone": "ms-settings:mobile-devices",
             "gamepad": "ms-settings:devices", "storage": "ms-settings:storagesense"}
-CARD_W, CARD_H = 210, 62
 MANUAL_KINDS = ("printer3d", "printer", "speaker", "headset", "microphone", "monitor", "keyboard", "mouse", "camera",
                 "phone", "gamepad", "storage", "optical", "hub", "dock", "cardreader", "tablet", "macropad", "vr",
                 "router", "lamp", "tv", "other")
@@ -93,26 +94,84 @@ def duration(minutes):
     return t("desk_hm", h=h, m=m) if h else t("desk_m", m=m)
 
 
-def label_sub(d):
-    """Kartın ikinci satırı (elle eklenen / bediz)."""
+def printer_state(b):
+    """bediz yazıcısının durum satırı: "yazdırıyor · %40 · 1 sa 1 dk"."""
+    parts = [t("desk_p3_" + b["state"]) if b.get("state") in P3_STATES else b.get("caption") or ""]
+    if b.get("progress") is not None:
+        parts.append(f"%{b['progress']}")
+    if b.get("remaining"):
+        parts.append(duration(b["remaining"]))
+    return " · ".join(x for x in parts if x)
+
+
+def device_status(d):
+    """Saf: cihaz satırının (alt metin, durum noktası) ikilisi."""
+    kind = t("desk_kind_" + d.get("kind", "other"))
+    if d.get("bediz"):
+        st = d["bediz"].get("state")
+        return (" · ".join(x for x in (kind, printer_state(d["bediz"])) if x),
+                None if st == "offline" else "warn" if st in ("failed", "paused") else "ok")
     if d.get("manual"):
-        return t("desk_manual")
-    b = d.get("bediz")
-    if b:
-        st = t("desk_p3_" + b["state"]) if b.get("state") in P3_STATES else b.get("caption") or ""
-        parts = [st]
-        if b.get("progress") is not None:
-            parts.append(f"%{b['progress']}")
-        if b.get("remaining"):
-            parts.append(duration(b["remaining"]))
-        return " · ".join(x for x in parts if x)
-    if not d.get("connected", True):
-        return t("desk_not_connected")
+        return " · ".join(x for x in (kind, d.get("printer_model"), t("desk_manual")) if x), None
+    parts = [kind, t("desk_conn_" + d.get("connection", "other"))]
     if d.get("battery") is not None:
-        return f"%{d['battery']}"
+        parts.append(f"{t('desk_battery')} %{d['battery']}")
+    if not d.get("connected", True):
+        return " · ".join(parts + [t("desk_not_connected")]), None
     if d.get("problem"):
-        return t("desk_driver_problem")
-    return None
+        return " · ".join(parts + [t("desk_driver_problem")]), "warn"
+    return " · ".join(parts), "ok"
+
+
+def row_specs(data):
+    """Saf: toplanan veri → [(bölüm, tür, kimlik, veri, simge, ad, alt metin, durum)], ekrandaki sırayla."""
+    out = []
+    inner = data.get("internal", {})
+    ext = data.get("external", [])
+    bt = [d for d in ext if d.get("connection") == "bluetooth"]
+    if inner.get("bluetooth") or bt:
+        n = sum(1 for d in bt if d.get("connected"))
+        out.append(("top", "bluetooth", None, None, "bluetooth", t("desk_bluetooth"),
+                    t("desk_status", n=n) if n else t("desk_none_connected"), "ok" if n else None))
+    if data.get("wifi"):
+        w = next((x for x in data["wifi"] if x.get("state") == "connected"), None)
+        sub = " · ".join(x for x in (t("desk_conn_ok"), w.get("band"), f"%{w['signal_pct']}"
+                                     if w.get("signal_pct") is not None else None) if x) if w \
+            else t("desk_wifi_none")
+        out.append(("top", "wifi", None, None, "wifi", "Wi-Fi", sub, "ok" if w else None))
+    named = {k for _g, ks in GROUPS for k in ks}
+    for g, kinds in GROUPS:
+        devs = [d for d in ext if (d.get("kind") in kinds if kinds else d.get("kind") not in named)]
+        for d in sorted(devs, key=lambda d: not d.get("connected", True)):       # bağlı olmayanlar sonda
+            sub, state = device_status(d)
+            out.append((g, "device", d["id"], d, KIND_ICON.get(d.get("kind"), "usb"), device_label(d), sub, state))
+    m = next((x for x in data.get("displays", []) if x.get("internal")), None)
+    gp = data.get("gpus", [])
+    if m or gp:
+        size = f"{m['width']}×{m['height']}" if m and m.get("width") else None
+        hz = f"{m['refresh']:.0f} Hz" if m and m.get("refresh") else None
+        bad = any(x.get("problem") for x in gp)
+        out.append(("pc", "screen", None, None, "laptop" if data.get("is_laptop") else "gpu", t("desk_screen"),
+                    " · ".join(x for x in (size, hz, *(x.get("name") for x in gp)) if x), "warn" if bad else None))
+    for part, ic in INTERNAL_ICON.items():
+        items = inner.get(part) or (inner.get("speaker") if part == "microphone" else None) or []
+        if items:
+            out.append(("pc", "internal", part, part, ic,
+                        t("desk_int_audio" if part == "microphone" else "desk_int_" + part),
+                        items[0].get("name") or "", None))
+    for i, p in enumerate(data.get("ports", [])):
+        p["_i"] = i
+        kind = p.get("kind") or "other"
+        kname = t("desk_portkind_" + kind)
+        label = p.get("label") or p.get("designator") or kname
+        on = [device_label(d) or "—" for d in ext if d.get("_port") is p and d.get("connected", True)]
+        sub = [None if kname == label else kname, p.get("max_version"),
+               ", ".join(on) or (t("desk_empty") if p.get("usb") else None)]
+        out.append(("ports", "port", i, p, PORT_ICON.get(kind, "plug"), label,
+                    " · ".join(x for x in sub if x), "ok" if on else None))
+    return out
+
+
 BRAND_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "brands")
 
 
@@ -142,7 +201,7 @@ def open_url(url):
     QDesktopServices.openUrl(QUrl(url))
 
 
-# ---- masa özelleştirme: desk_hidden {id: ad}
+# ---- gizlenen cihazlar: desk_hidden {id: ad}
 def _pref_dict(key):
     v = prefs.get(key, {}) or {}
     return dict(v) if isinstance(v, dict) else {}
@@ -158,7 +217,7 @@ def hide_device(ident, name, hidden=True):
 
 
 def compose(raw):
-    """Toplanan veri + elle eklenenler − gizlenenler → sahnenin verisi."""
+    """Toplanan veri + elle eklenenler − gizlenenler → sayfanın verisi."""
     hidden = _pref_dict("desk_hidden")
     data = dict(raw)
     data["external"] = [dict(d) for d in list(raw.get("external", [])) + manual_items() if d.get("id") not in hidden]
@@ -197,472 +256,6 @@ class BrandBadge(QPushButton):
         self.setFixedWidth(self.sizeHint().width())
 
 
-class DeviceCard(QFrame):
-    clicked = pyqtSignal(object)
-
-    def __init__(self, dev, parent=None):
-        super().__init__(parent)
-        self.dev = dev
-        self.selected = False
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(CARD_W, CARD_H)
-        g = QGridLayout(self)
-        g.setContentsMargins(10, 7, 8, 7)
-        g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(1)
-        self.ic = QLabel()
-        self.ic.setFixedSize(26, 26)
-        g.addWidget(self.ic, 0, 0, 2, 1, Qt.AlignmentFlag.AlignVCenter)
-        self.name = QLabel()
-        self.name.setObjectName("RowValue")
-        g.addWidget(self.name, 0, 1, 1, 2)
-        self.sub = QLabel()
-        self.sub.setObjectName("Secondary")
-        g.addWidget(self.sub, 1, 1)
-        g.setColumnStretch(1, 1)
-        bw = 0
-        if dev.get("brand"):
-            badge = BrandBadge(dev["brand"], dev.get("name"))
-            bw = badge.width() + 8
-            g.addWidget(badge, 1, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.name.setText(self.name.fontMetrics().elidedText(device_label(dev) or "—", Qt.TextElideMode.ElideRight,
-                                                             CARD_W - 62))
-        self.name.setToolTip(dev.get("name") or "")
-        self.sub.setText(self.sub.fontMetrics().elidedText(self._subline(), Qt.TextElideMode.ElideRight,
-                                                           CARD_W - 62 - bw))
-        self.restyle()
-
-    def _subline(self):
-        d = self.dev
-        if d.get("manual") or d.get("bediz"):
-            return label_sub(d) or ""
-        parts = [t("desk_conn_" + d.get("connection", "other"))]
-        if d.get("battery") is not None:
-            parts.append(f"%{d['battery']}")
-        if not d.get("connected", True):
-            parts.append(t("desk_not_connected"))
-        elif d.get("problem"):
-            parts.append(t("desk_driver_problem"))
-        return " · ".join(parts)
-
-    def restyle(self):
-        dim = not self.dev.get("connected", True)
-        border = color("text2") if self.selected else color("divider")
-        self.setStyleSheet(f"DeviceCard {{ background: {color('card')}; border: 1px solid {border}; "
-                           f"border-radius: {R_CARD}px; }}")
-        self.ic.setPixmap(icons.icon(KIND_ICON.get(self.dev.get("kind"), "usb"),
-                                     color("text3") if dim else color("text"), 24).pixmap(24, 24))
-        eff = None
-        if dim:
-            from PyQt6.QtWidgets import QGraphicsOpacityEffect
-            eff = QGraphicsOpacityEffect(self)
-            eff.setOpacity(0.55)
-        self.setGraphicsEffect(eff)
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(self.dev)
-
-
-class DeskScene(QWidget):
-    """Silüet + kartlar + çizgiler. Kartlar alt pencere; silüet ve çizgiler paintEvent'te (önce çizgiler, üstüne
-    bilgisayar: çizgiler gövdenin altından geçmez, kenarında biter)."""
-    picked = pyqtSignal(str, object)        # tür ("device", "port", "internal", "wifi", "bluetooth", "screen"), veri
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.data = None
-        self.cards = []
-        self.zones = {}
-        self.hot = []                # [(QRectF, tür, veri, ipucu)]
-        self.sel = None
-        self.setMouseTracking(True)
-        self.setMinimumSize(760, 520)       # 1280 × 800 pencerede kaydırmadan sığsın
-
-    # ---- veri
-    def set_data(self, data):
-        self.data = data
-        for c in self.cards:
-            c.setParent(None)
-            c.deleteLater()
-        self.cards = []
-        for d in data.get("external", []):
-            c = DeviceCard(d, self)
-            c.clicked.connect(lambda dev: self.picked.emit("device", dev))
-            c.show()
-            self.cards.append(c)
-        self._mark()
-        self._layout()
-        self.update()
-
-    def select(self, kind, ident):
-        self.sel = (kind, ident)
-        self._mark()
-        self.update()
-
-    def _mark(self):
-        for c in self.cards:
-            c.selected = self.sel == ("device", c.dev.get("id"))
-            c.restyle()
-
-    def restyle(self):
-        for c in self.cards:
-            c.restyle()
-        self.update()
-
-    # ---- yerleşim
-    def _laptop_rect(self):
-        w, h = self.width(), self.height()
-        lw = min(w - 2 * (CARD_W + 90), 520, (h - 2 * (CARD_H + 70)) / 0.98)
-        lw = max(300, lw)
-        lh = lw * 0.98
-        return QRectF((w - lw) / 2, (h - lh) / 2 + 10, lw, lh)
-
-    def _layout(self):
-        if not self.cards:
-            return
-        L = self._laptop_rect()
-        w, h = self.width(), self.height()
-        zones = {"top": [], "left": [], "right": [], "bottom": []}
-        hub_zone = [ZONE.get(c.dev.get("kind"), "bottom") for c in self.cards
-                    if c.dev.get("behind_hub") and c.dev.get("kind") != "hub"]
-        hub_zone = next((z for z in hub_zone if z in ("left", "right")), None)
-        for c in self.cards:                    # çoklayıcı, arkasındaki cihazların yanında dursun
-            z = hub_zone if c.dev.get("kind") == "hub" and hub_zone else ZONE.get(c.dev.get("kind"), "bottom")
-            zones[z].append(c)
-        gap = 12
-        cap_side = max(1, int((h - 2 * (CARD_H + 30)) // (CARD_H + gap)))
-        cap_row = max(1, int((w - 40) // (CARD_W + gap)))
-        for z, other in (("left", "bottom"), ("right", "bottom"), ("top", "left"), ("bottom", "right"),
-                         ("right", "top"), ("left", "top")):
-            cap = cap_side if z in ("left", "right") else cap_row
-            while len(zones[z]) > cap and len(zones[other]) < (cap_side if other in ("left", "right") else cap_row):
-                zones[other].append(zones[z].pop())
-        mx = max(16, (L.left() - CARD_W) / 2 - 20)
-        for z in ("left", "right"):
-            cs = zones[z]
-            tot = len(cs) * CARD_H + (len(cs) - 1) * gap
-            y0 = L.top() + L.height() * 0.6 - tot / 2
-            y0 = max(CARD_H + 30, min(y0, h - CARD_H - 30 - tot))
-            x = mx if z == "left" else w - mx - CARD_W
-            for i, c in enumerate(cs):
-                c.move(int(x), int(y0 + i * (CARD_H + gap)))
-        for z in ("top", "bottom"):
-            cs = zones[z]
-            tot = len(cs) * CARD_W + (len(cs) - 1) * gap
-            x0 = (w - tot) / 2
-            y = 8 if z == "top" else h - CARD_H - 8
-            for i, c in enumerate(cs):
-                c.move(int(x0 + i * (CARD_W + gap)), int(y))
-        self.zones = {c: z for z, cs in zones.items() for c in cs}
-
-    def resizeEvent(self, e):
-        self._layout()
-        super().resizeEvent(e)
-
-    def _assign_sides(self, ports):
-        """Girişleri gövdenin sol / sağ kenarına dağıt: bağlı cihazların kartları çoğunlukla hangi yandaysa o yana
-        (şematik; Windows girişin yerini bildirmez)."""
-        votes = {}
-        for c in self.cards:
-            p = c.dev.get("_port")
-            if p is None or c.dev.get("connection") not in ("usb", "wireless", "display"):
-                continue
-            z = self.zones.get(c, "bottom")
-            if z == "top":
-                continue
-            left = z == "left" or (z == "bottom" and c.geometry().center().x() < self.width() / 2)
-            votes.setdefault(id(p), [0, 0])[0 if left else 1] += 1
-        left, right, free = [], [], []
-        for p in ports:
-            v = votes.get(id(p))
-            if not v or v[0] == v[1]:
-                free.append(p)
-            else:
-                (left if v[0] > v[1] else right).append(p)
-        for p in free:
-            (left if len(left) <= len(right) else right).append(p)
-        return left, right
-
-    def _geometry(self):
-        """Bilgisayar parçalarının, girişlerin ve amblemlerin yerleri (çizimden önce: çizgiler bunlara bağlanır)."""
-        L = self._laptop_rect()
-        sh = L.height() * 0.56
-        scr = QRectF(L.left() + L.width() * 0.06, L.top(), L.width() * 0.88, sh)
-        top_y = scr.bottom() + 4
-        deck_h = L.bottom() - top_y
-        g = {"L": L, "scr": scr, "top_y": top_y, "deck_h": deck_h, "ports": {}, "emblems": {}}
-        left, right = self._assign_sides(self.data.get("ports", []))
-        for side, lst in (("left", left), ("right", right)):
-            step = min(26.0, (deck_h * 0.82) / max(1, len(lst)))
-            for i, port in enumerate(lst):
-                y = top_y + deck_h * 0.1 + i * step
-                frac = (y - top_y) / max(1, deck_h)
-                edge = (L.left() + L.width() * 0.03 * (1 - frac)) if side == "left" else \
-                    (L.right() - L.width() * 0.03 * (1 - frac))
-                r = QRectF(edge - 40 if side == "left" else edge + 4, y, 36, 17)
-                g["ports"][id(port)] = (r, side, port)
-        x = scr.left()
-        fm = self.fontMetrics()
-        wifi = (self.data.get("wifi") or [None])[0]
-        inner = self.data.get("internal", {})
-        if wifi or inner.get("wifi"):
-            txt = f"Wi-Fi {wifi['rssi_dbm']} dBm" if wifi and wifi.get("rssi_dbm") is not None else "Wi-Fi"
-            w = fm.horizontalAdvance(txt) + 38
-            g["emblems"]["wifi"] = (QRectF(x, scr.top() - 34, w, 24), "wifi", txt)
-            x += w + 8
-        if inner.get("bluetooth"):
-            txt = t("desk_bluetooth")
-            w = fm.horizontalAdvance(txt) + 38
-            g["emblems"]["bluetooth"] = (QRectF(x, scr.top() - 34, w, 24), "bluetooth", txt)
-        return g
-
-    # ---- çizim
-    def paintEvent(self, _e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.hot = []
-        if self.data is None:
-            p.setPen(QColor(color("text2")))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, t("loading"))
-            return
-        g = self._geometry()
-        for c in self.cards:
-            if c.isVisible():
-                self._wire(p, c, g)
-        self._computer(p, g)
-        self._ports(p, g)
-        self._emblems(p, g)
-        p.end()
-
-    def _small_font(self, delta=2.5, bold=False):
-        f = QFont(self.font())
-        if f.pixelSize() > 0:                      # tema yazı boyunu piksel olarak verir
-            f.setPixelSize(max(9, round(f.pixelSize() - delta * 1.33)))
-        else:
-            f.setPointSizeF(max(6.5, f.pointSizeF() - delta))
-        f.setBold(bold)
-        return f
-
-    def _computer(self, p, g):
-        fg, fg2, fg3 = QColor(color("text")), QColor(color("text2")), QColor(color("text3"))
-        card, surf = QColor(color("card")), QColor(color("surface"))
-        L, scr, top_y, deck_h = g["L"], g["scr"], g["top_y"], g["deck_h"]
-        p.setPen(QPen(fg2, 1.4))
-        p.setBrush(card)
-        p.drawRoundedRect(scr, 12, 12)
-        inner = scr.adjusted(10, 18, -10, -10)
-        p.setBrush(QColor(color("bg2")))
-        p.setPen(QPen(QColor(color("divider")), 1))
-        p.drawRoundedRect(inner, 4, 4)
-        self._hot(inner, "screen", None, t("desk_screen"))
-        disp = next((d for d in self.data.get("displays", []) if d.get("internal")), None)
-        if disp:
-            p.setPen(fg3)
-            p.setFont(self._small_font(0.5))
-            txt = f"{disp.get('width')}×{disp.get('height')} · {round(disp.get('refresh') or 0)} Hz"
-            if disp.get("diagonal"):
-                txt = f"{disp['diagonal']:.1f}\" · " + txt
-            p.drawText(inner, Qt.AlignmentFlag.AlignCenter, txt)
-            p.setFont(self.font())
-        internal = self.data.get("internal", {})
-        cam_c = QPointF(scr.center().x(), scr.top() + 9)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(fg if internal.get("camera") else fg3)
-        p.drawEllipse(cam_c, 3.2, 3.2)
-        self._hot(QRectF(cam_c.x() - 9, cam_c.y() - 8, 18, 16), "internal", "camera", t("desk_int_camera"))
-        if internal.get("microphone"):
-            p.setBrush(fg3)
-            for dx in (-28, 28):
-                c = QPointF(cam_c.x() + dx, cam_c.y())
-                for k in (-2.4, 0, 2.4):
-                    p.drawEllipse(QPointF(c.x() + k, c.y()), 0.9, 0.9)
-                self._hot(QRectF(c.x() - 9, c.y() - 7, 18, 14), "internal", "microphone", t("desk_int_mic"))
-        if not self.data.get("is_laptop", True):
-            stand = QRectF(L.center().x() - 40, top_y, 80, deck_h * 0.4)
-            p.setPen(QPen(fg2, 1.4))
-            p.setBrush(card)
-            p.drawRoundedRect(stand, 6, 6)
-            return
-        path = QPainterPath()
-        path.moveTo(L.left() + L.width() * 0.03, top_y)
-        path.lineTo(L.right() - L.width() * 0.03, top_y)
-        path.lineTo(L.right(), L.bottom() - 8)
-        path.quadTo(L.right(), L.bottom(), L.right() - 8, L.bottom())
-        path.lineTo(L.left() + 8, L.bottom())
-        path.quadTo(L.left(), L.bottom(), L.left(), L.bottom() - 8)
-        path.closeSubpath()
-        p.setPen(QPen(fg2, 1.4))
-        p.setBrush(card)
-        p.drawPath(path)
-        kb = QRectF(L.left() + L.width() * 0.1, top_y + deck_h * 0.1, L.width() * 0.8, deck_h * 0.48)
-        p.setPen(Qt.PenStyle.NoPen)
-        rows, cols = 5, 15
-        kw, kh = kb.width() / cols, kb.height() / rows
-        p.setBrush(surf)
-        for r in range(rows):
-            for c in range(cols):
-                if r == rows - 1 and 4 <= c <= 9:
-                    if c == 4:
-                        p.drawRoundedRect(QRectF(kb.left() + c * kw + 1, kb.top() + r * kh + 1, kw * 6 - 2, kh - 2),
-                                          2, 2)
-                    continue
-                p.drawRoundedRect(QRectF(kb.left() + c * kw + 1, kb.top() + r * kh + 1, kw - 2, kh - 2), 2, 2)
-        self._hot(kb, "internal", "keyboard", t("desk_int_keyboard"))
-        tp = QRectF(L.center().x() - L.width() * 0.16, kb.bottom() + deck_h * 0.07, L.width() * 0.32, deck_h * 0.28)
-        p.setPen(QPen(QColor(color("divider")), 1))
-        p.setBrush(surf)
-        p.drawRoundedRect(tp, 6, 6)
-        self._hot(tp, "internal", "touchpad", t("desk_int_touchpad"))
-        self._stickers(p, QRectF(L.left() + L.width() * 0.06, tp.top(), L.width() * 0.22, tp.height()), "left")
-        self._stickers(p, QRectF(L.right() - L.width() * 0.28, tp.top(), L.width() * 0.22, tp.height()), "right")
-
-    def _ports(self, p, g):
-        fg, fg2, fg3 = QColor(color("text")), QColor(color("text2")), QColor(color("text3"))
-        for r, _side, port in g["ports"].values():
-            used = bool((port.get("usb") or {}).get("device")) or port.get("_display")
-            sel = self.sel == ("port", port.get("designator"))
-            p.setPen(QPen(fg if sel else fg2 if used else fg3, 1.6 if sel else 1))
-            p.setBrush(QColor(color("surface_hover")) if used else QColor(color("card")))
-            p.drawRoundedRect(r, 4, 4)
-            p.setFont(self._small_font(2.5, True))
-            p.setPen(fg if used else fg2)
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, PORT_SHORT.get(port.get("kind"), "•"))
-            p.setFont(self.font())
-            tip = " · ".join(x for x in (port.get("label"), port.get("max_version") or port.get("usb_cap")) if x)
-            self._hot(r, "port", port, tip)
-
-    def _stickers(self, p, area, side):
-        from ..collect import brands
-        if side == "left":
-            keys = [("cpu", self.data.get("cpu_brand"), self.data.get("cpu_name"))]
-        else:
-            keys = [("gpu", g.get("brand"), g.get("name")) for g in self.data.get("gpus", []) if g.get("brand")][:2]
-        y = area.top() + 2
-        for kind, key, name in keys:
-            b = brands.info(key) if key else None
-            if not b:
-                continue
-            p.setFont(self._small_font(2.5, True))
-            tw = p.fontMetrics().horizontalAdvance(b["name"]) + 12
-            r = QRectF(area.left() + (area.width() - tw) / 2, y, tw, 16)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(b["color"]))
-            p.drawRoundedRect(r, 3, 3)
-            p.setPen(QColor("#ffffff"))
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, b["name"])
-            p.setFont(self.font())
-            self._hot(r, "sticker", {"key": key, "name": name, "kind": kind},
-                      t("desk_brand_tip", b=b["name"]) + f"\n{name or ''}")
-            y += 20
-
-    def _emblems(self, p, g):
-        for kind, (r, ic, txt) in g["emblems"].items():
-            sel = self.sel is not None and self.sel[0] == kind
-            p.setPen(QPen(QColor(color("text2") if sel else color("divider")), 1))
-            p.setBrush(QColor(color("card")))
-            p.drawRoundedRect(r, 12, 12)
-            icons.icon(ic, color("text"), 16).paint(p, int(r.left() + 9), int(r.top() + 4), 16, 16)
-            p.setPen(QColor(color("text")))
-            p.drawText(r.adjusted(30, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
-            self._hot(r, kind, None, txt)
-
-    def _edge_point(self, g, start, z):
-        """Kablosuz cihaz çizgisinin bittiği yer: bilgisayarın karta bakan kenarı."""
-        L, scr = g["L"], g["scr"]
-        if z == "left":
-            return QPointF(scr.left(), max(scr.top() + 20, min(start.y(), scr.bottom() - 10)))
-        if z == "right":
-            return QPointF(scr.right(), max(scr.top() + 20, min(start.y(), scr.bottom() - 10)))
-        if z == "top":
-            return QPointF(max(scr.left() + 20, min(start.x(), scr.right() - 20)), scr.top())
-        return QPointF(max(L.left() + 30, min(start.x(), L.right() - 30)), L.bottom())
-
-    def _wire(self, p, c, g):
-        d = c.dev
-        geo = c.geometry()
-        z = self.zones.get(c, "bottom")
-        start = {"left": QPointF(geo.right(), geo.center().y()), "right": QPointF(geo.left(), geo.center().y()),
-                 "top": QPointF(geo.center().x(), geo.bottom()), "bottom": QPointF(geo.center().x(), geo.top())}[z]
-        conn = d.get("connection")
-        port = g["ports"].get(id(d.get("_port"))) if d.get("_port") is not None else None
-        mark = None
-        if port is not None:
-            r, side, _p = port
-            end = QPointF(r.left() if side == "left" else r.right(), r.center().y())
-            dashed = conn == "wireless"
-        elif conn == "display":
-            end, dashed = QPointF(g["scr"].center().x(), g["scr"].top()), False
-        else:
-            end, dashed = self._edge_point(g, start, z), True
-            mark = "bluetooth" if conn == "bluetooth" else "wifi" if conn == "network" else None
-        on = d.get("connected", True)
-        sel = self.sel == ("device", d.get("id"))
-        pen = QPen(QColor(color("text") if sel else color("text3")), 1.6 if sel else 1.1)
-        pen.setStyle(Qt.PenStyle.DotLine if not on else Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        path = QPainterPath(start)
-        if z in ("left", "right") or (port is not None and z == "bottom"):
-            if z == "bottom":                     # alttan yan girişe: önce yukarı, sonra yana
-                path.cubicTo(QPointF(start.x(), end.y()), QPointF(start.x(), end.y()), end)
-            else:
-                mid = (start.x() + end.x()) / 2
-                path.cubicTo(QPointF(mid, start.y()), QPointF(mid, end.y()), end)
-        else:
-            mid = (start.y() + end.y()) / 2
-            path.cubicTo(QPointF(start.x(), mid), QPointF(end.x(), mid), end)
-        p.drawPath(path)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(color("text2")))
-        p.drawEllipse(end, 2.2, 2.2)
-        lab = "2.4 GHz" if conn == "wireless" else None
-        if mark or lab:
-            m = path.pointAtPercent(0.5)
-            p.setFont(self._small_font(2.5))
-            w = (p.fontMetrics().horizontalAdvance(lab) + 14) if lab else 20
-            r = QRectF(m.x() - w / 2, m.y() - 9, w, 18)
-            p.setPen(QPen(QColor(color("divider")), 1))
-            p.setBrush(QColor(color("bg")))
-            p.drawRoundedRect(r, 9, 9)
-            if lab:
-                p.setPen(QColor(color("text2")))
-                p.drawText(r, Qt.AlignmentFlag.AlignCenter, lab)
-            else:
-                icons.icon(mark, color("text2"), 12).paint(p, int(r.left() + 4), int(r.top() + 3), 12, 12)
-            p.setFont(self.font())
-
-    def _hot(self, rect, kind, payload, tip):
-        self.hot.append((QRectF(rect), kind, payload, tip))
-
-    def _hit(self, pos):
-        for r, kind, payload, tip in reversed(self.hot):
-            if r.adjusted(-3, -3, 3, 3).contains(QPointF(pos)):
-                return kind, payload, tip
-        return None
-
-    def mouseMoveEvent(self, e):
-        h = self._hit(e.position())
-        self.setCursor(Qt.CursorShape.PointingHandCursor if h else Qt.CursorShape.ArrowCursor)
-        if h and h[2]:
-            QToolTip.showText(e.globalPosition().toPoint(), h[2], self)
-        else:
-            QToolTip.hideText()
-
-    def mousePressEvent(self, e):
-        h = self._hit(e.position())
-        if not h:
-            return
-        kind, payload, _tip = h
-        if kind == "sticker":
-            from ..collect import brands
-            if payload["kind"] == "gpu":
-                self.picked.emit("screen", None)
-            open_url(brands.driver_url(payload["key"], payload.get("name")))
-            return
-        self.picked.emit(kind, payload)
-
-
 class DeskPage(Page):
     key = "desk"
     icon = "headset"
@@ -678,63 +271,123 @@ class DeskPage(Page):
         self.bridge.done.connect(self._on_data)
 
         bar = QHBoxLayout()
-        bar.setSpacing(10)
+        bar.setSpacing(8)
         self.status = QLabel("")
         self.status.setObjectName("Secondary")
         bar.addWidget(self.status)
         bar.addStretch(1)
-        bar.addWidget(_pill(t("desk_custom"), self._desk_menu))
-        bar.addWidget(_pill(t("desk_add"), self._add_menu))
-        for key, fn in (("desk_bt_settings", lambda: open_url("ms-settings:bluetooth")),
-                        ("desk_sound_settings", lambda: open_url("ms-settings:sound")),
-                        ("refresh", self.load)):
-            bar.addWidget(_pill(t(key), fn))
+        self.btn_hidden = _pill("", self._hidden_menu)
+        self.btn_hidden.hide()
+        bar.addWidget(self.btn_hidden)
+        ref = IconButton("refresh", t("refresh"), 32, 18)
+        ref.clicked.connect(lambda _c=False: self.load())
+        bar.addWidget(ref)
         self.root.addLayout(bar)
-        self.root.addSpacing(6)
 
-        self.scene = DeskScene()
-        self.scene.picked.connect(self.show_detail)
-        sscroll = QScrollArea()
-        sscroll.setWidgetResizable(True)
-        sscroll.setFrameShape(QFrame.Shape.NoFrame)
-        sscroll.setWidget(self.scene)
-
-        self.detail = QWidget()
-        self.dlay = QVBoxLayout(self.detail)
-        self.dlay.setContentsMargins(16, 4, 8, 8)
-        self.dlay.setSpacing(8)
-        dscroll = QScrollArea()
-        dscroll.setWidgetResizable(True)
-        dscroll.setFrameShape(QFrame.Shape.NoFrame)
-        dscroll.setWidget(self.detail)
-        dscroll.setMinimumWidth(280)
-        dscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-        self.split = QSplitter(Qt.Orientation.Horizontal)
-        self.split.addWidget(sscroll)
-        self.split.addWidget(dscroll)
-        self.split.setStretchFactor(0, 3)
-        self.split.setStretchFactor(1, 1)
-        self.split.setChildrenCollapsible(False)
-        self._sized = False
-        self.root.addWidget(self.split, 1)
-        self.note = QLabel()
-        self.note.setObjectName("Secondary")
-        self.note.setWordWrap(True)
-        self.root.addWidget(self.note)
-        self.note.setText(t("desk_schematic"))
+        self.rows = {}                # (tür, kimlik) → SettingRow
+        self._order = None            # ekrandaki [(bölüm, anahtar)]; aynıysa satırlar yerinde güncellenir
+        self._heads = []              # [(başlık, [satır anahtarları])]
+        self.list_w = QWidget()
+        self.list = QVBoxLayout(self.list_w)
+        self.list.setContentsMargins(0, 0, 8, 12)
+        self.list.setSpacing(GAP)
+        self.add_row = SettingRow("devices", t("desk_add"), t("desk_add_sub"))
+        self.add_row.right.addWidget(_pill(t("add"), self._add_menu))
+        self.no_match = QLabel(t("no_match"))
+        self.no_match.setObjectName("EmptyHint")
+        self.no_match.hide()
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.list_w)
+        self.root.addWidget(self.scroll, 1)
+        self.dlay = QVBoxLayout()     # açık satırın gövdesi
         self.timer = QTimer(self)
         self.timer.setInterval(15000)
         self.timer.timeout.connect(self.load)
         self.wifi_timer = QTimer(self)
         self.wifi_timer.setInterval(2000)
         self.wifi_timer.timeout.connect(self._wifi_tick)
-        self._clear(t("desk_pick"))
-        theme.bind(self, lambda w: w.scene.restyle())
+
+    # ---- satırlar
+    def _sync_rows(self):
+        """Veriyi satırlara uygular. Sıra değişmediyse yalnızca metinler güncellenir; açık satır hiç yeniden kurulmaz."""
+        specs = row_specs(self.data)
+        order = [(g, (kind, ident)) for g, kind, ident, *_ in specs]
+        keys = {k for _g, k in order}
+        if self.current and self.current not in keys:
+            self._close()
+        for _g, kind, ident, payload, ic, title, sub, state in specs:
+            row = self.rows.get((kind, ident))
+            if row is None:
+                row = self.rows[(kind, ident)] = SettingRow(expandable=True)
+                row.toggled.connect(lambda r=row: self._toggle(r))
+            row.kind, row.payload = kind, payload
+            row.dev = payload if kind == "device" else None
+            row.hay = " ".join(str(x) for x in (title, sub, ic, (payload or {}).get("name") if kind == "device"
+                                                else None, (payload or {}).get("brand") if kind == "device" else None)
+                               if x).casefold()
+            row.update_row(ic, title, sub, state)
+        if order != self._order:
+            self._order = order
+            while self.list.count():
+                self.list.takeAt(0)
+            for h, _k in self._heads:
+                h.hide()
+                h.deleteLater()
+            self._heads = []
+            for k in [k for k in self.rows if k not in keys]:
+                row = self.rows.pop(k)
+                row.hide()
+                row.deleteLater()
+            group = "top"
+            for g, k in order:
+                if g != group:
+                    if group == "top":
+                        self.list.addWidget(self.add_row)
+                    group = g
+                    head = section_head(t("desk_sec_" + g))
+                    self.list.addWidget(head)
+                    self._heads.append((head, []))
+                self.list.addWidget(self.rows[k])
+                if self._heads:
+                    self._heads[-1][1].append(k)
+            if group == "top":
+                self.list.addWidget(self.add_row)
+            self.list.addWidget(self.no_match)
+            self.list.addStretch(1)
+        self._apply_filter()
+
+    def _toggle(self, row):
+        key = next((k for k, r in self.rows.items() if r is row), None)
+        if key == self.current:
+            self._close()
+        elif key:
+            self.show_detail(row.kind, row.payload)
+
+    def _close(self):
+        self._clear()
+        row = self.rows.get(self.current)
+        self.current = None
+        if row is not None:
+            row.set_open(False)
+
+    def _reveal(self, row):
+        """Açılan satır görünür alana gelsin; gövde pencereden uzunsa satırın başı üstte kalır."""
+        if row is not self.rows.get(self.current):
+            return
+        bar = self.scroll.verticalScrollBar()
+        y = row.mapTo(self.list_w, QPoint(0, 0)).y()
+        view = self.scroll.viewport().height()
+        if y < bar.value() or row.height() >= view:
+            bar.setValue(y)
+        elif y + row.height() > bar.value() + view:
+            bar.setValue(y + row.height() - view + 8)
 
     # ---- elle eklenen öğeler
     def _add_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         for kind in MANUAL_KINDS:
             if kind == "printer3d":
                 sub = m.addMenu(icons.icon("printer", color("text"), 16), t("desk_kind_printer3d"))
@@ -759,26 +412,19 @@ class DeskPage(Page):
 
     def _hide(self, dev):
         hide_device(dev["id"], dev.get("name"))
-        if self.current == ("device", dev["id"]):
-            self._clear(t("desk_pick"))
-            self.current = None
         self._refresh_manual()
 
-    def _desk_menu(self):
-        """Masa menüsü: gizlenen cihazlar, sıfırla."""
-        m = QMenu(self)
+    def _hidden_menu(self):
+        """Gizlenen cihazlar: tek tek ya da hepsini geri göster."""
+        m = GlassMenu(self)
         hidden = _pref_dict("desk_hidden")
-        sub = m.addMenu(t("desk_hidden", n=len(hidden)))
-        sub.setEnabled(bool(hidden))
         for ident, name in hidden.items():
-            sub.addAction(t("desk_unhide", n=name), lambda i=ident: (hide_device(i, None, False),
-                                                                      self._refresh_manual()))
+            m.addAction(t("desk_unhide", n=name), lambda i=ident: (hide_device(i, None, False),
+                                                                   self._refresh_manual()))
         if len(hidden) > 1:
-            sub.addSeparator()
-            sub.addAction(t("desk_unhide_all"), lambda: (prefs.set("desk_hidden", {}), self._refresh_manual()))
-        m.addSeparator()
-        m.addAction(t("desk_reset"), self._reset_desk)
-        m.exec(self.cursor().pos())
+            m.addSeparator()
+            m.addAction(t("desk_unhide_all"), self._reset_desk)
+        m.exec(self.btn_hidden.mapToGlobal(self.btn_hidden.rect().bottomLeft()))
 
     def _reset_desk(self):
         prefs.set("desk_hidden", {})
@@ -786,9 +432,6 @@ class DeskPage(Page):
 
     def _remove_item(self, dev):
         remove_manual_item(dev["id"])
-        if self.current == ("device", dev["id"]):
-            self._clear(t("desk_pick"))
-            self.current = None
         self._refresh_manual()
 
     def _refresh_manual(self):
@@ -798,10 +441,6 @@ class DeskPage(Page):
     # ---- görünürlük
     def on_shown(self):
         self._visible = True
-        if not self._sized:
-            w = max(1100, self.split.width())
-            self.split.setSizes([max(760, int(w * 0.72)), w - max(760, int(w * 0.72))])
-            self._sized = True
         self.load()
         self.timer.start()
 
@@ -809,7 +448,8 @@ class DeskPage(Page):
         self._visible = False
         self.timer.stop()
         self.wifi_timer.stop()
-        self._stop_live()
+        if self.live or (self.current and self.current[0] == "wifi"):
+            self._close()                     # kamera / ses / Wi-Fi okuması dursun; dönünce satır yeniden açılır
 
     def ensure_loaded(self):
         if self.data is None:
@@ -834,11 +474,12 @@ class DeskPage(Page):
         self.data = data
         n = len([d for d in data.get("external", []) if d.get("connected", True) and not d.get("manual")])
         self.status.setText(t("desk_status", n=n))
-        self.scene.set_data(data)
-        if self.current:                                    # seçim yenilemeden sonra da kalsın
-            self.scene.select(*self.current)
+        hidden = _pref_dict("desk_hidden")
+        self.btn_hidden.setText(t("desk_hidden", n=len(hidden)))
+        self.btn_hidden.setVisible(bool(hidden))
+        self._sync_rows()
 
-    # ---- ayrıntı paneli
+    # ---- açık satırın gövdesi
     def _stop_live(self):
         for w in self.live:
             try:
@@ -847,38 +488,14 @@ class DeskPage(Page):
                 log_error(f"desk stop: {e!r}")
         self.live = []
 
-    def _clear(self, hint=None):
+    def _clear(self):
         self._stop_live()
         self.wifi_timer.stop()
-        while self.dlay.count():
-            it = self.dlay.takeAt(0)
-            w = it.widget()
-            if w is not None:
-                w.hide()
-                w.deleteLater()
-            elif it.layout() is not None:
-                _drop_layout(it.layout())
-        if hint:
-            lbl = QLabel(hint)
-            lbl.setObjectName("EmptyHint")
-            lbl.setWordWrap(True)
-            self.dlay.addWidget(lbl)
-            self.dlay.addStretch(1)
+        _drop_layout(self.dlay)
 
-    def _title(self, text, ic=None, brand=None, product=None):
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        if ic:
-            lab = QLabel()
-            lab.setPixmap(icons.icon(ic, color("text"), 22).pixmap(22, 22))
-            row.addWidget(lab)
-        lbl = QLabel(text or "—")
-        lbl.setObjectName("CardTitle")
-        lbl.setWordWrap(True)
-        row.addWidget(lbl, 1)
+    def _brand(self, brand, product=None):
         if brand:
-            row.addWidget(BrandBadge(brand, product), 0, Qt.AlignmentFlag.AlignTop)
-        self.dlay.addLayout(row)
+            self.dlay.addWidget(BrandBadge(brand, product), 0, Qt.AlignmentFlag.AlignLeft)
 
     def _badge(self, text):
         b = QLabel(text)
@@ -923,20 +540,24 @@ class DeskPage(Page):
         return vals
 
     def _buttons(self, items):
-        """Düğmeler ikişer ikişer satırlara (dar panelde yana taşmasın)."""
+        """Düğmeler üçer üçer satırlara (dar pencerede yana taşmasın)."""
         g = QGridLayout()
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(6)
         for i, (text, fn, tip) in enumerate(items):
-            g.addWidget(_pill(text, fn, tip), i // 2, i % 2, Qt.AlignmentFlag.AlignLeft)
-        g.setColumnStretch(2, 1)
+            g.addWidget(_pill(text, fn, tip), i // 3, i % 3, Qt.AlignmentFlag.AlignLeft)
+        g.setColumnStretch(3, 1)
         self.dlay.addLayout(g)
 
     def show_detail(self, kind, payload):
-        ident = payload.get("id") if kind == "device" else payload.get("designator") if kind == "port" else payload
+        """Satırı açar (öncekini kapatarak) ve gövdesini kurar."""
+        ident = payload.get("id") if kind == "device" else payload.get("_i") if kind == "port" else payload
+        row = self.rows.get((kind, ident))
+        if row is None:
+            return
+        self._close()
         self.current = (kind, ident)
-        self.scene.select(kind, ident)
-        self._clear()
+        self.dlay = row.body
         try:
             {"device": self._d_device, "port": self._d_port, "internal": self._d_internal, "wifi": self._d_wifi,
              "bluetooth": self._d_bluetooth, "screen": self._d_screen}[kind](payload)
@@ -945,7 +566,8 @@ class DeskPage(Page):
             self._note(str(e))
         if kind == "device" and not payload.get("manual"):
             self._buttons([(t("desk_hide"), lambda: self._hide(payload), None)])
-        self.dlay.addStretch(1)
+        row.set_open(True)
+        QTimer.singleShot(0, lambda: self._reveal(row))
 
     # ---- dış cihaz
     def _d_device(self, d):
@@ -954,13 +576,7 @@ class DeskPage(Page):
             return self._d_printer3d(d)
         if d.get("manual"):
             return self._d_manual(d)
-        self._title(d.get("name"), KIND_ICON.get(d.get("kind")), d.get("brand"), d.get("name"))
-        st = [t("desk_kind_" + d.get("kind", "other")), t("desk_conn_" + d.get("connection", "other"))]
-        if not d.get("connected", True):
-            st.append(t("desk_not_connected"))
-        elif d.get("problem"):
-            st.append(t("desk_driver_problem"))
-        self._badge(" · ".join(st))
+        self._brand(d.get("brand"), d.get("name"))
         u = d.get("usb") or {}
         port = d.get("_port")
         bat = None
@@ -1031,9 +647,7 @@ class DeskPage(Page):
 
     def _d_printer3d(self, d):
         b = d["bediz"]
-        self._title(d.get("name"), "printer", "bambu", b.get("model"))
-        st = t("desk_p3_" + b["state"]) if b.get("state") in P3_STATES else (b.get("caption") or "")
-        self._badge(" · ".join(x for x in (t("desk_kind_printer3d"), b.get("model"), st) if x))
+        self._brand("bambu", b.get("model"))
         if b.get("stale"):
             self._note(t("desk_p3_stale"))
         temps = " · ".join(f"{x['label']} {x['value']}" + (f" / {x['target']}" if x.get("target") else "")
@@ -1054,9 +668,7 @@ class DeskPage(Page):
         self._buttons([(t("desk_p3_open"), lambda: open_url(b.get("url")), b.get("url"))])
 
     def _d_manual(self, d):
-        self._title(d.get("name"), KIND_ICON.get(d.get("kind"), "usb"), d.get("brand"), d.get("name"))
-        self._badge(" · ".join(x for x in (t("desk_kind_" + d.get("kind", "other")), d.get("printer_model"),
-                                           t("desk_manual")) if x))
+        self._brand(d.get("brand"), d.get("name"))
         self._note(t("desk_manual_note"))
         self._buttons([(t("desk_remove"), lambda: self._remove_item(d), None)])
 
@@ -1130,8 +742,6 @@ class DeskPage(Page):
 
     # ---- giriş
     def _d_port(self, port):
-        self._title(port.get("label") or port.get("designator"), "usb" if "usb" in (port.get("kind") or "") else "plug")
-        self._badge(t("desk_portkind_" + (port.get("kind") or "other")))
         u = port.get("usb") or {}
         devs = [d for d in self.data.get("external", []) if d.get("_port") is port]
         rows = [("desk_designator", port.get("designator")),
@@ -1155,9 +765,6 @@ class DeskPage(Page):
     def _d_internal(self, part):
         inner = self.data.get("internal", {})
         items = inner.get(part) or []
-        ic = {"camera": "camera", "microphone": "mic", "keyboard": "keyboard", "touchpad": "touchpad",
-              "speaker": "speaker"}.get(part, "laptop")
-        self._title(t("desk_int_" + ("mic" if part == "microphone" else part)), ic)
         if not items:
             self._note(t("desk_none_found"))
         names = [i.get("name") for i in items]
@@ -1197,7 +804,6 @@ class DeskPage(Page):
 
     # ---- kablosuz
     def _d_wifi(self, _p):
-        self._title("Wi-Fi", "wifi")
         self.wifi_vals = None
         self._wifi_fill()
         self.wifi_timer.start()
@@ -1221,7 +827,6 @@ class DeskPage(Page):
                 ("desk_wifi_rate", f"↓ {w['rx_mbps']} / ↑ {w['tx_mbps']} Mb/s" if w.get("rx_mbps") else None),
                 ("desk_wifi_auth", w.get("auth")), ("desk_wifi_adapter", w.get("adapter"))]
         if self.wifi_vals is None:
-            self._badge(t("desk_conn_ok") if w.get("state") == "connected" else w.get("state") or "—")
             self.wifi_vals = (self._grid(rows), rows)
         else:
             vals = self.wifi_vals[0]
@@ -1239,7 +844,6 @@ class DeskPage(Page):
             self.wifi_timer.stop()
 
     def _d_bluetooth(self, _p):
-        self._title(t("desk_bluetooth"), "bluetooth")
         for i in self.data.get("internal", {}).get("bluetooth", []):
             self._badge(i.get("name") or "—")
         bt = [d for d in self.data.get("external", []) if d.get("connection") == "bluetooth"]
@@ -1267,7 +871,6 @@ class DeskPage(Page):
     # ---- ekran + ekran kartları
     def _d_screen(self, _p):
         from ..collect import brands
-        self._title(t("desk_screen"), "monitor_icon")
         m = next((x for x in self.data.get("displays", []) if x.get("internal")), None)
         if m:
             self._monitor_rows(m)
@@ -1296,14 +899,21 @@ class DeskPage(Page):
 
     def set_filter(self, text):
         super().set_filter(text)
-        q = text.strip().casefold()
-        for c in self.scene.cards:
-            hay = " ".join(str(x) for x in (c.dev.get("name"), c.dev.get("kind"), c.dev.get("brand")) if x).casefold()
-            c.setVisible(not q or q in hay)
+        if self.data is not None:
+            self._apply_filter()
+
+    def _apply_filter(self):
+        q = self.filter_text.strip().casefold()
+        for row in self.rows.values():
+            row.setVisible(not q or q in row.hay)
+        for head, keys in self._heads:
+            head.setVisible(any(not self.rows[k].isHidden() for k in keys))
+        self.add_row.setVisible(not q)
+        self.no_match.setVisible(bool(q) and all(r.isHidden() for r in self.rows.values()))
 
 
 def collect():
-    """Masa görünümünün tüm verisi (arka plan iş parçacığında). Her parça ayrı denenir; biri başarısızsa boş kalır."""
+    """Cihazlar sayfasının tüm verisi (arka plan iş parçacığında). Her parça ayrı denenir; biri başarısızsa boş kalır."""
     from ..collect import audio, bediz, brands, edid, peripherals, ports, programs, wifi, wmi
     out = {"external": [], "internal": {}, "ports": [], "groups": [], "displays": [], "gpus": [], "wifi": [],
            "vendor": None, "is_laptop": True}

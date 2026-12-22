@@ -224,7 +224,7 @@ Bu sekmedeki hiçbir işlem varsayılan olarak seçili gelmez; mergen yalnızca 
 
 ### Cihazlar sekmesi — 3B masa (KALDIRILDI 2026-12-04)
 2026-11-24'te QPainter'lı kendi 3B motoruyla masa (`desk3d/`, `widgets/scene3d.py`) ve Güç › "Dizüstünün içi"
-(`widgets/laptop3d.py`) yapıldı; kullanıcı beğenmedi, ikisi de silindi. Cihazlar yalnızca 2B şema. **3B görsel
+(`widgets/laptop3d.py`) yapıldı; kullanıcı beğenmedi, ikisi de silindi. Cihazlar 2026-12-22'den beri düz satır listesi (şema da kaldırıldı). **3B görsel
 önerme / geri getirme.** bediz okuyucu, elle ekleme (`desk_items`) ve gizleme (`desk_hidden`) kaldı; `desk_view`,
 `desk_styles`, `desk_slots`, `desk_pc`, `desk_show`, `dev_inside*` tercihleri artık okunmuyor.
 
@@ -730,3 +730,16 @@ Her aşama sonunda: `python tests/smoke_test.py` + `python -m pyflakes mergen te
   ayar ayrı uyarı olsaydı puan çökerdi) + kritik maddeler. CLI `harden [fix|undo <id> --yes]`, MCP `security_scorecard`
   (salt okunur) / `security_fix` (confirm). Bu makinede 58/100: UAC hiç sormuyor (ConsentPromptBehaviorAdmin 0), HVCI /
   LSA / bulut koruması kapalı, PUA izleme kipinde; hiçbir düzeltme gerçek sistemde uygulanmadı (yalnızca sahte kök).
+- **Arayüz düzeni (2026-12-22, 5.1; kamug gibi):** başlık çubuğunda logo + çerçeveli "Hızlı ara" + simgeler + ortada düz
+  başlık; solda yüzen yan panel; sekme satırının sağında sayfa araması (`w.search`, başlıkta değil); altta durum çubuğu
+  (`statusbar.py`: sayfanın açıklaması + işlemci / bellek). Sayfa içinde başlık / açıklama yok: `Page.heading()` /
+  `info()` sınıf yöntemleri başlığa ve durum çubuğuna gider.
+- **Cam** (`glass.py`): yalnızca üstte yüzen parçalarda — `GlassMenu` (tüm menüler; `QMenu` yazma), komut paleti
+  (`GlassFrame`), ekran üstü mini pencere. Sayfa içi parçalar düzdür; `GlassSwitch` seçicisi de düz dolgu (kabartma yok).
+- **Düz satırlar** (`widgets/rows.py` `SettingRow`; Windows Ayarları düzeni, kullanıcı isteği): simge · ad + durum noktası /
+  alt metin · sağda denetim · açılır gövde. Cihazlar, Güç, Kurallar bunu; Sistem aynı görünümdeki `Tile` + bitişik `Card`'ı
+  kullanır. Donanım sayfalarında kabartma, gölge, çizim, 3B yok.
+- **Cihazlar** (`pages/desk.py`): `row_specs()` saf (bölüm, tür, kimlik, veri, simge, ad, alt metin, durum); `rows` anahtarı
+  `(tür, kimlik)`, girişte kimlik = sıra no. Aynı anda tek satır açık, gövdesi `dlay`. 15 sn'lik tazeleme satırları yerinde
+  günceller, açık gövdeyi kurmaz; sayfa gizlenince canlı parçalı (ses / kamera / Wi-Fi) satır kapanır. Yukarıdaki silüet /
+  çizgi / sağ panel notları tarihseldir.

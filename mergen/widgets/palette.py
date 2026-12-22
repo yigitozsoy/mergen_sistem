@@ -2,10 +2,11 @@
 
 Girdiler nav.entries() (sayfa / sekme) + pencerenin verdiği eylemler; eşleştirme nav.search()."""
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                              QVBoxLayout, QWidget)
 
 from .. import nav
+from ..glass import GlassFrame
 from ..i18n import t
 from . import IconLabel
 
@@ -23,9 +24,7 @@ class CommandPalette(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        box = QFrame()
-        box.setObjectName("Palette")
-        box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        box = self.box = GlassFrame()
         outer.addWidget(box)
         v = QVBoxLayout(box)
         v.setContentsMargins(10, 10, 10, 10)
@@ -58,6 +57,7 @@ class CommandPalette(QDialog):
             self.setFixedWidth(w)
             self.adjustSize()
             self.move(g.x() + (g.width() - w) // 2, g.y() + 70)
+            self.box.capture(p, self.geometry())
 
     def refilter(self, text):
         self.list.clear()

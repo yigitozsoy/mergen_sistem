@@ -7,13 +7,14 @@ import threading
 import time
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+from PyQt6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                              QSlider, QVBoxLayout, QWidget)
 
 from .. import actions
 from ..collect import power
 from ..config import log_error, prefs
 from ..i18n import t
+from ..widgets.rows import GAP, SettingRow
 from .base import Page
 
 POLL_MS = 2000
@@ -23,17 +24,17 @@ class _Bridge(QObject):
     done = pyqtSignal(object, object)    # power verisi, üretici verisi (ya da hata metni)
 
 
-def _card(title):
-    f = QFrame()
-    f.setObjectName("Card")
-    f.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+def _section(title):
+    """Bölüm: üstte başlık satırı (rozet / düğme eklenebilir), altında düz satırlar."""
+    f = QWidget()
     v = QVBoxLayout(f)
-    v.setContentsMargins(18, 12, 18, 16)
-    v.setSpacing(8)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(GAP)
     head = QHBoxLayout()
+    head.setContentsMargins(2, 0, 0, 4)
     head.setSpacing(8)
     lbl = QLabel(title)
-    lbl.setObjectName("CardTitle")
+    lbl.setObjectName("SectionHead")
     head.addWidget(lbl)
     head.addStretch(1)
     v.addLayout(head)
@@ -46,32 +47,21 @@ def _badge(text=""):
     return b
 
 
-class FanTile(QFrame):
-    """Bir fan: devir (büyük), görev oranı ve ilgili sıcaklık."""
+class FanRow(SettingRow):
+    """Bir fan: altta görev oranı ve sıcaklık, sağda devir."""
 
     def __init__(self, title):
-        super().__init__()
-        self.setObjectName("PerfTile")
-        self.setProperty("selected", True)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(14, 10, 14, 12)
-        v.setSpacing(2)
-        self.title = QLabel(title)
-        self.title.setObjectName("TileTitle")
+        super().__init__("thermostat", title)
         self.rpm = QLabel("—")
-        self.rpm.setObjectName("StatValue")
-        self.sub = QLabel("")
-        self.sub.setObjectName("Secondary")
-        for w in (self.title, self.rpm, self.sub):
-            v.addWidget(w)
+        self.rpm.setObjectName("SumValue")
+        self.right.addWidget(self.rpm)
 
     def set(self, fan):
         self.rpm.setText(t("dev_rpm", v=fan["rpm"]) if fan.get("rpm") else t("dev_fan_stopped"))
         parts = [t("dev_duty", v=fan.get("duty", 0))]
         if fan.get("temp"):
             parts.append(f"{fan['temp']} °C")
-        self.sub.setText(" · ".join(parts))
+        self.set_sub(" · ".join(parts))
 
 
 class DevicePage(Page):
@@ -106,7 +96,7 @@ class DevicePage(Page):
         inner = QWidget()
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(0, 0, 8, 0)
-        lay.setSpacing(12)
+        lay.setSpacing(18)
         scroll.setWidget(inner)
         self.root.addWidget(scroll, 1)
 
@@ -116,20 +106,18 @@ class DevicePage(Page):
             lay.addWidget(self._build_vendor())
         lay.addWidget(self._build_power())
         from ..widgets.rules_ui import RulesCard
-        lay.addWidget(RulesCard(_card, self.vendor))
+        lay.addWidget(RulesCard(_section, self.vendor))
         lay.addStretch(1)
 
     # ---- üretici kartı (salt okunur)
     def _build_vendor(self):
-        f, v, head, _ = _card(t("dev_vendor_title", name=self.vendor.name))
+        f, v, head, _ = _section(t("dev_vendor_title", name=self.vendor.name))
         self.cc_badge = _badge(t("dev_cc_running"))
         self.cc_badge.setToolTip(t("dev_cc_running_tip"))
         self.cc_badge.hide()
         head.insertWidget(1, self.cc_badge)
         self.ro_badge = _badge(t("dev_read_only"))
         head.addWidget(self.ro_badge)
-        tiles = QHBoxLayout()
-        tiles.setSpacing(8)
         self.fan_tiles = []
         caps = {}
         try:
@@ -137,24 +125,18 @@ class DevicePage(Page):
         except Exception as e:
             log_error(f"vendor caps: {e!r}")
         for i in range(caps.get("fans", 2)):
-            tile = FanTile(t("dev_fan_" + ("cpu", "gpu", "gpu2")[i]))
+            tile = FanRow(t("dev_fan_" + ("cpu", "gpu", "gpu2")[i]))
             self.fan_tiles.append(tile)
-            tiles.addWidget(tile, 1)
-        tiles.addStretch(0)
-        v.addLayout(tiles)
-        g = QGridLayout()
-        g.setHorizontalSpacing(24)
-        g.setVerticalSpacing(6)
-        g.setColumnStretch(1, 1)
-        self.v_rows = {}
-        for r, k in enumerate(("dev_power_mode", "dev_fan_mode", "dev_fan_offset", "dev_keyboard")):
-            lbl = QLabel(t(k))
-            lbl.setObjectName("RowLabel")
+            v.addWidget(tile)
+        self.v_rows, rows = {}, {}
+        for k, ic in (("dev_power_mode", "bolt"), ("dev_fan_mode", "tune"), ("dev_fan_offset", "tune"),
+                      ("dev_keyboard", "keyboard")):
+            row = rows[k] = SettingRow(ic, t(k))
             val = QLabel("—")
             val.setObjectName("RowValue")
             val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            g.addWidget(lbl, r, 0)
-            g.addWidget(val, r, 1)
+            row.right.addWidget(val)
+            v.addWidget(row)
             self.v_rows[k] = val
         settable = caps.get("settable_power_modes") or []
         self.ro_badge.setVisible(not caps.get("write"))
@@ -168,22 +150,18 @@ class DevicePage(Page):
             for m in settable:
                 self.cb_pm.addItem(t("pm_" + POWER_MODES[m]), m)
             self.cb_pm.activated.connect(self._pm_chosen)
-            g.addWidget(self.cb_pm, 0, 1, Qt.AlignmentFlag.AlignLeft)
+            rows["dev_power_mode"].right.addWidget(self.cb_pm)
         self._vendor = None
         kt = caps.get("keyboard_type")
         self.v_rows["dev_keyboard"].setText(t("dev_kb_present", n=kt) if kt else t("dev_kb_none"))
         if "keyboard" in (caps.get("write") or []):
             self.v_rows["dev_keyboard"].hide()
-            g.addWidget(self._build_keyboard(), 3, 1, Qt.AlignmentFlag.AlignLeft)
+            rows["dev_keyboard"].right.addWidget(self._build_keyboard())
         self.fan_box = None
         if "fan" in (caps.get("write") or []):
             self.v_rows["dev_fan_mode"].hide()
-            self.v_rows["dev_fan_offset"].hide()
-            g.itemAtPosition(2, 0).widget().hide()
-            g.itemAtPosition(1, 0).widget().setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-            g.itemAtPosition(1, 0).widget().setContentsMargins(0, 6, 0, 0)
-            g.addWidget(self._build_fan(caps), 1, 1, 2, 1, Qt.AlignmentFlag.AlignLeft)
-        v.addLayout(g)
+            rows["dev_fan_offset"].hide()
+            self._build_fan(caps, rows["dev_fan_mode"])
         self.vendor_note = QLabel(t("dev_vendor_note_pm" if settable else "dev_vendor_note"))
         self.vendor_note.setObjectName("Secondary")
         self.vendor_note.setWordWrap(True)
@@ -193,19 +171,19 @@ class DevicePage(Page):
     # ---- fan kipi (onaylı; güvenlik ağı vendors/fanguard.py)
     FAN_CHOICES = (("auto", 0), ("boost", 0), ("max", 1))
 
-    def _build_fan(self, caps):
+    def _build_fan(self, caps, fan_row):
         from ..vendors import fanguard
         self.guard = fanguard.guard()
         if self.guard is not None:
             self.guard.changed.connect(self.refresh)
             self.guard.tripped.connect(lambda _t: self.refresh())
         self._fan_dirty = False
-        box = QWidget()
-        self.fan_box = box
-        v = QVBoxLayout(box)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(6)
-        row = QHBoxLayout()
+        self.fan_box = fan_row
+        v = fan_row.body
+        fan_row.set_open(True)
+        self.offset_box = QWidget()              # yalnızca "Güç artışı" kipinde
+        row = QHBoxLayout(self.offset_box)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
         self.cb_fan = QComboBox()
         self.cb_fan.setMinimumWidth(260)
@@ -217,7 +195,7 @@ class DevicePage(Page):
             self.cb_fan.addItem(t("fc_curve"), "curve")
             self.fc.changed.connect(self._curve_changed)
         self.cb_fan.activated.connect(self._fan_edited)
-        row.addWidget(self.cb_fan)
+        fan_row.right.addWidget(self.cb_fan)
         self.sl_fan = QSlider(Qt.Orientation.Horizontal)
         self.sl_fan.setRange(0, 100)
         self.sl_fan.setSingleStep(5)
@@ -234,9 +212,12 @@ class DevicePage(Page):
         self.btn_fan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fan.clicked.connect(self._fan_apply)
         self.btn_fan.setEnabled(False)
-        row.addWidget(self.btn_fan)
+        fan_row.right.addWidget(self.btn_fan)
+        off_lab = QLabel(t("dev_fan_offset"))
+        off_lab.setObjectName("RowLabel")
+        row.insertWidget(0, off_lab)
         row.addStretch(1)
-        v.addLayout(row)
+        v.addWidget(self.offset_box)
         self.fan_state = QLabel("")
         self.fan_state.setObjectName("Secondary")
         self.fan_state.setWordWrap(True)
@@ -272,7 +253,6 @@ class DevicePage(Page):
         note.setWordWrap(True)
         v.addWidget(note)
         self._fan_sync_slider()
-        return box
 
     def _fan_choice(self):
         k = self.cb_fan.currentData()
@@ -280,9 +260,7 @@ class DevicePage(Page):
         return k, mode, self.sl_fan.value() if k == "boost" else 0
 
     def _fan_sync_slider(self):
-        on = self.cb_fan.currentData() == "boost"
-        self.sl_fan.setVisible(on)
-        self.v_fan.setVisible(on)
+        self.offset_box.setVisible(self.cb_fan.currentData() == "boost")
         if getattr(self, "curve_box", None) is not None:
             self.curve_box.setVisible(self.cb_fan.currentData() == "curve")
 
@@ -425,62 +403,52 @@ class DevicePage(Page):
     # ---- klavye ışığı (Clevo: okunamaz, son yazılan değer tercihlerde)
     def _build_keyboard(self):
         from ..widgets.kblight import KbLight
-        return KbLight(self.vendor)
+        return KbLight(self.vendor, compact=True)
 
     # ---- Windows güç kartı
     def _build_power(self):
-        f, v, head, _ = _card(t("dev_power_title"))
+        f, v, head, _ = _section(t("dev_power_title"))
         self.src_badge = _badge("")
         head.insertWidget(1, self.src_badge)
-        g = QGridLayout()
-        g.setHorizontalSpacing(24)
-        g.setVerticalSpacing(8)
-        g.setColumnStretch(2, 1)
 
-        def label(k, r):
-            lbl = QLabel(t(k))
-            lbl.setObjectName("RowLabel")
-            g.addWidget(lbl, r, 0)
-            return lbl
+        def row(k, ic):
+            r = SettingRow(ic, t(k))
+            v.addWidget(r)
+            return r
 
-        label("dev_plan", 0)
         self.cb_plan = QComboBox()
         self.cb_plan.setMinimumWidth(260)
         self.cb_plan.activated.connect(self._plan_chosen)
-        g.addWidget(self.cb_plan, 0, 1)
+        row("dev_plan", "bolt").right.addWidget(self.cb_plan)
 
-        label("dev_overlay", 1)
         self.cb_overlay = QComboBox()
         self.cb_overlay.setMinimumWidth(260)
         self.cb_overlay.activated.connect(self._overlay_chosen)
-        g.addWidget(self.cb_overlay, 1, 1)
-        self.overlay_hint = QLabel(t("dev_overlay_balanced_only"))
-        self.overlay_hint.setObjectName("Secondary")
-        self.overlay_hint.hide()
-        g.addWidget(self.overlay_hint, 1, 2)
+        self.overlay_row = row("dev_overlay", "tune")
+        self.overlay_row.right.addWidget(self.cb_overlay)
 
-        self.lbl_bright = label("dev_brightness", 2)
-        bl = QHBoxLayout()
-        bl.setSpacing(10)
-        self.sl_bright = QSlider(Qt.Orientation.Horizontal)
+        self.bright_row = row("dev_brightness", "sun")
+        self.sl_bright, self.v_bright = self._slider_into(self.bright_row)
         self.sl_bright.setRange(0, 100)
-        self.sl_bright.setMinimumWidth(260)
         self.sl_bright.sliderReleased.connect(self._brightness_released)
         self.sl_bright.valueChanged.connect(lambda x: self.v_bright.setText(f"{x} %"))
-        self.v_bright = QLabel("—")
-        self.v_bright.setObjectName("RowValue")
-        self.v_bright.setMinimumWidth(48)
-        bl.addWidget(self.sl_bright)
-        bl.addWidget(self.v_bright)
-        self.bright_wrap = QWidget()
-        self.bright_wrap.setLayout(bl)
-        bl.setContentsMargins(0, 0, 0, 0)
-        g.addWidget(self.bright_wrap, 2, 1)
-        for w in (self.lbl_bright, self.bright_wrap):
-            w.hide()
-        self._pgrid = g
-        v.addLayout(g)
+        self.bright_row.hide()
+        self._ddc_lay = QVBoxLayout()               # harici ekranlar
+        self._ddc_lay.setSpacing(GAP)
+        v.addLayout(self._ddc_lay)
         return f
+
+    @staticmethod
+    def _slider_into(row):
+        sl = QSlider(Qt.Orientation.Horizontal)
+        sl.setMinimumWidth(212)
+        val = QLabel("—")
+        val.setObjectName("RowValue")
+        val.setMinimumWidth(38)
+        val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row.right.addWidget(sl)
+        row.right.addWidget(val)
+        return sl, val
 
     # ---- görünürlük / yenileme
     def on_shown(self):
@@ -582,10 +550,9 @@ class DevicePage(Page):
             self.cb_overlay.setCurrentIndex(self.cb_overlay.findData(ov))
             balanced = pw.get("active") == power.BALANCED
             self.cb_overlay.setEnabled(ov is not None and balanced)
-            self.overlay_hint.setVisible(ov is not None and not balanced)
+            self.overlay_row.set_sub(t("dev_overlay_balanced_only") if ov is not None and not balanced else "")
             b = pw.get("brightness")
-            for w in (self.lbl_bright, self.bright_wrap):
-                w.setVisible(b is not None)
+            self.bright_row.setVisible(b is not None)
             if b is not None and not self.sl_bright.isSliderDown():
                 self.sl_bright.setValue(b)
                 self.v_bright.setText(f"{b} %")
@@ -596,36 +563,21 @@ class DevicePage(Page):
     def _apply_ddc(self, mons):
         """Harici ekran başına parlaklık kaydırıcısı (DDC/CI). Onay istemez (Windows'un kaydırıcısı gibi)."""
         if [m["id"] for m in mons] != list(self.ddc_rows):
-            for lab, wrap, _sl, _vl in self.ddc_rows.values():
-                lab.hide()
-                wrap.hide()
-                lab.deleteLater()
-                wrap.deleteLater()
+            for row, _sl, _vl in self.ddc_rows.values():
+                row.hide()
+                row.deleteLater()
             self.ddc_rows = {}
-            for i, m in enumerate(mons):
-                lab = QLabel(t("dev_ddc", name=m["name"]))
-                lab.setObjectName("RowLabel")
-                lab.setToolTip(t("dev_ddc_tip", dev=m["device"]))
-                hl = QHBoxLayout()
-                hl.setContentsMargins(0, 0, 0, 0)
-                hl.setSpacing(10)
-                sl = QSlider(Qt.Orientation.Horizontal)
+            for m in mons:
+                row = SettingRow("sun", t("dev_ddc", name=m["name"]))
+                row.setToolTip(t("dev_ddc_tip", dev=m["device"]))
+                sl, vl = self._slider_into(row)
                 sl.setRange(0, int(m["max"] or 100))
-                sl.setMinimumWidth(260)
-                vl = QLabel("—")
-                vl.setObjectName("RowValue")
-                vl.setMinimumWidth(48)
                 sl.valueChanged.connect(lambda x, vl=vl, mx=m["max"] or 100: vl.setText(f"{round(x * 100 / mx)} %"))
                 sl.sliderReleased.connect(lambda mid=m["id"], s=sl: self._ddc_released(mid, s.value()))
-                hl.addWidget(sl)
-                hl.addWidget(vl)
-                wrap = QWidget()
-                wrap.setLayout(hl)
-                self._pgrid.addWidget(lab, 3 + i, 0)
-                self._pgrid.addWidget(wrap, 3 + i, 1)
-                self.ddc_rows[m["id"]] = (lab, wrap, sl, vl)
+                self._ddc_lay.addWidget(row)
+                self.ddc_rows[m["id"]] = (row, sl, vl)
         for m in mons:
-            _lab, _wrap, sl, vl = self.ddc_rows[m["id"]]
+            _row, sl, vl = self.ddc_rows[m["id"]]
             if not sl.isSliderDown():
                 sl.setValue(int(m["brightness"]))
                 vl.setText(f"{round(m['brightness'] * 100 / (m['max'] or 100))} %")

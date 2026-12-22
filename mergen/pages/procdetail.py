@@ -7,9 +7,10 @@ import threading
 
 import psutil
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QStackedWidget,
+from PyQt6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
                              QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from .. import actions
 from ..collect.fmt import human_bytes
 from ..i18n import is_tr, t
@@ -269,7 +270,7 @@ class ProcDetailDialog(QDialog):
         r = self.tables[key].row_at(pos)
         if r is None:
             return
-        m = QMenu(self)
+        m = GlassMenu(self)
         if key == "conns":
             m.addAction(t("copy")).triggered.connect(lambda: actions.copy(f'{r["proto"]} {r["local"]} '
                                                                           f'{r["remote"]} {r["state"]}'.strip()))

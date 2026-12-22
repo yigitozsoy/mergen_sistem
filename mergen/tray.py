@@ -10,8 +10,10 @@ sensörü `perf_sensors_gpu` açılmadıkça okunmaz (Optimus'ta harici GPU uyan
 varsa GPU sıcaklığı oradan gelir."""
 from PyQt6.QtCore import QObject, QRectF, Qt
 from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
-from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QWidget
 
+from . import glass
+from .glass import GlassMenu
 from .config import asset, prefs
 from .i18n import t
 
@@ -126,9 +128,7 @@ class Overlay(QWidget):
         from .theme import qcolor
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(qcolor("input_border"))
-        p.setBrush(qcolor("bg"))
-        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 10, 10)
+        glass.paint(p, self.rect(), 12, tint=0.82)
         f = QFont(self.font())
         f.setPixelSize(13)
         p.setFont(f)
@@ -159,7 +159,7 @@ class Overlay(QWidget):
         self.ctl.show_window()
 
     def contextMenuEvent(self, e):
-        m = QMenu(self)
+        m = GlassMenu(self)
         m.addAction(t("tray_open")).triggered.connect(self.ctl.show_window)
         om = m.addMenu(t("ov_opacity"))
         cur = round(self.windowOpacity(), 2)
@@ -283,7 +283,7 @@ class TrayController(QObject):
 
     # ---- pencere
     def _menu(self):
-        m = QMenu()
+        m = GlassMenu()
         m.addAction(t("tray_open")).triggered.connect(self.show_window)
         a = QAction(t("tray_overlay"), m)
         a.setCheckable(True)

@@ -141,7 +141,7 @@ class FindingsTab(Worker):
         ic = QLabel()
         ic.setPixmap(icons.pixmap(TOPIC_ICON.get(x["key"], "info"), color("text2"), 18))
         h.addWidget(ic)
-        tl = StatusTab._label(x["title"], "GroupTitle")
+        tl = StatusTab._label(x["title"], "RowTitle")
         tl.setWordWrap(False)
         h.addWidget(tl)
         one = x["findings"][0] if x["sev"] == "ok" and len(x["findings"]) == 1 and not x["findings"][0]["why"] else None

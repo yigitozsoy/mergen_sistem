@@ -13,9 +13,10 @@ import psutil
 from PyQt6.QtCore import QAbstractItemModel, QFileInfo, QModelIndex, QSortFilterProxyModel, Qt
 from PyQt6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileIconProvider, QGridLayout,
-                             QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton,
+                             QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
                              QStyledItemDelegate, QTreeView, QVBoxLayout)
 
+from ..glass import GlassMenu
 from .. import actions
 from ..collect.procs import PRIORITY_CLASS
 from ..config import log_error, prefs
@@ -485,7 +486,7 @@ class ProcessesPage(Page):
             self.view.expand(self.proxy.index(0, 0))
 
     def show_view_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         a = m.addAction(t("view_groups"))
         a.setCheckable(True)
         a.setChecked(self.model.grouped)
@@ -519,7 +520,7 @@ class ProcessesPage(Page):
         self.view.viewport().update()
 
     def _columns_menu(self, parent):
-        cm = QMenu(t("columns"), parent)
+        cm = GlassMenu(t("columns"), parent)
         for i, c in enumerate(COLUMNS):
             if c[0] == "name":
                 continue
@@ -571,7 +572,7 @@ class ProcessesPage(Page):
         r = self.model.row_for(self.proxy.mapToSource(idx))
         if r is None:
             return
-        m = QMenu(self)
+        m = GlassMenu(self)
         m.addAction(t("end_task")).triggered.connect(lambda: self.end_task(False))
         m.addAction(t("end_tree")).triggered.connect(lambda: self.end_task(True))
         m.addSeparator()

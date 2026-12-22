@@ -1,6 +1,6 @@
-"""Üst çubuk (kamug / yazıt ile aynı): solda logo, ortada arama, sağda tema / tercihler ve pencere düğmeleri."""
+"""Üst çubuk (kamug ile aynı düzen): solda logo ve komutlar, ortada sayfa adı, sağda pencere düğmeleri."""
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QToolButton, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QToolButton, QWidget
 
 from .i18n import t
 from .theme import current_name, theme, tinted_logo
@@ -8,7 +8,7 @@ from .widgets import IconButton
 
 
 class TitleBar(QWidget):
-    search_changed = pyqtSignal(str)
+    console_clicked = pyqtSignal()
     palette_clicked = pyqtSignal()
     theme_clicked = pyqtSignal()
     prefs_clicked = pyqtSignal()
@@ -27,54 +27,32 @@ class TitleBar(QWidget):
         lay.setContentsMargins(12, 0, 0, 0)
         lay.setSpacing(2)
 
-        brand = QWidget(self)
-        bl = QHBoxLayout(brand)
-        bl.setContentsMargins(8, 0, 4, 0)
-        bl.setSpacing(6)
-        self.logo = QLabel()
+        self.logo = QLabel(self)
+        self.logo.setContentsMargins(8, 0, 6, 0)
+        self.logo.setToolTip("mergen")
         theme.bind(self.logo, lambda w: w.setPixmap(tinted_logo(20, w.devicePixelRatioF())))
-        bl.addWidget(self.logo)
-        self.wordmark = QLabel("mergen")
-        self.wordmark.setObjectName("Wordmark")
-        bl.addWidget(self.wordmark)
-        self.brand = brand
-        lay.addWidget(brand)
+        lay.addWidget(self.logo)
 
-        lay.addStretch(1)
-        self.search = QLineEdit(self)
-        self.search.setObjectName("SearchBox")
-        self.search.setFixedHeight(32)
-        self.search.setMinimumWidth(180)
-        self.search.setMaximumWidth(480)
-        self.search.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.search.setClearButtonEnabled(True)
-        self.search.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.search.textChanged.connect(self.search_changed.emit)
-        lay.addWidget(self.search, 3)
-        self.btn_search = QToolButton(self)
-        self.btn_search.setObjectName("SearchBtn")
-        self.btn_search.setFixedSize(34, 32)
-        self.btn_search.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_search.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.btn_search.setToolTip(t("search"))
-        theme.icon(self.btn_search, "search", "text", 17)
-        self.btn_search.clicked.connect(lambda: self.search_changed.emit(self.search.text()))
-        lay.addWidget(self.btn_search)
-        lay.addStretch(1)
-
-        self.btn_palette = IconButton("bolt", t("palette_open") + " (Ctrl+K)", 36, 18)
-        self.btn_palette.setFixedSize(36, 32)
+        self.btn_palette = QPushButton(" " + t("quick_find"), self)
+        self.btn_palette.setObjectName("CommandBtn")
+        self.btn_palette.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_palette.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_palette.setToolTip(t("palette_tip"))
+        theme.icon(self.btn_palette, "search", "text", 16)
         self.btn_palette.clicked.connect(self.palette_clicked.emit)
         lay.addWidget(self.btn_palette)
-        self.btn_theme = IconButton("moon", "", 36, 18)
-        self.btn_theme.setFixedSize(36, 32)
-        self.btn_theme.clicked.connect(self.theme_clicked.emit)
-        lay.addWidget(self.btn_theme)
-        self.btn_prefs = IconButton("more_horiz", t("preferences"), 36, 18)
-        self.btn_prefs.setFixedSize(36, 32)
-        self.btn_prefs.clicked.connect(self.prefs_clicked.emit)
-        lay.addWidget(self.btn_prefs)
-        lay.addSpacing(6)
+        lay.addSpacing(2)
+        self.btn_console = self._cmd("terminal", t("console_open"), self.console_clicked)
+        self.btn_theme = self._cmd("moon", "", self.theme_clicked)
+        self.btn_prefs = self._cmd("more_horiz", t("preferences"), self.prefs_clicked)
+        for w in (self.btn_console, self.btn_theme, self.btn_prefs):
+            lay.addWidget(w)
+        lay.addStretch(1)
+
+        # sayfa adı pencerenin tam ortasında (yerleşimin dışında; bkz. _place_title)
+        self.page_title = QLabel(self)
+        self.page_title.setObjectName("TitleText")
+        self.page_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.btn_min = self._win_btn("win_min", "WinBtn", self.minimize, t("minimize"))
         self.btn_max = self._win_btn("win_max", "WinBtn", self.maximize, t("maximize"))
@@ -84,12 +62,31 @@ class TitleBar(QWidget):
         self.update_theme_icon()
         theme.changed.connect(lambda _: self.update_theme_icon())
 
-    def set_search_hint(self, page_label):
-        self.search.setPlaceholderText(t("search_placeholder", page=page_label))
+    def _cmd(self, icon_name, tip, sig):
+        b = IconButton(icon_name, tip, 34, 18, parent=self)
+        b.setFixedSize(34, 30)
+        b.clicked.connect(lambda _c=False: sig.emit())
+        return b
+
+    def set_page_title(self, text):
+        self.page_title.setText(text)
+        self._place_title()
+
+    def _place_title(self):
+        w = self.page_title
+        w.adjustSize()
+        left, right = self.btn_prefs.geometry().right() + 12, self.btn_min.x() - 12
+        x = max(left, (self.width() - w.width()) // 2)
+        w.setGeometry(x, 0, max(0, min(w.width(), right - x)), self.HEIGHT)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.layout().activate()
+        self._place_title()
 
     def is_drag_area(self, widget):
         """Pencereyi sürüklemek / Windows Snap için başlık çubuğunun boş alanı mı?"""
-        return widget is self or widget is None or widget is self.brand or widget in (self.logo, self.wordmark)
+        return widget is self or widget is None or widget in (self.logo, self.page_title)
 
     def _win_btn(self, icon_name, obj, sig, tip):
         b = QToolButton(self)

@@ -11,10 +11,11 @@ import threading
 
 from PyQt6.QtCore import QFileInfo, QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-                             QFileIconProvider, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+                             QFileIconProvider, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit,
                              QPushButton, QScrollArea, QSplitter, QStackedWidget, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from ..config import log_error, prefs
 from .. import actions as uiact
 from ..i18n import t
@@ -259,11 +260,13 @@ class TweaksTab(SubTab):
         top.addWidget(self.pv_logo)
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
+        title_col.addStretch(1)
         self.pv_title = _head(t("tw_pick_hint"))
         self.pv_title.setWordWrap(True)
         self.pv_badge = _secondary("")
         title_col.addWidget(self.pv_title)
         title_col.addWidget(self.pv_badge)
+        title_col.addStretch(1)
         top.addLayout(title_col, 1)
         cv.addLayout(top)
 
@@ -276,7 +279,6 @@ class TweaksTab(SubTab):
         self.pv_steps = QPlainTextEdit()
         self.pv_steps.setReadOnly(True)
         self.pv_steps.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.pv_steps.setMaximumHeight(170)
         f_mono = self.pv_steps.font()
         f_mono.setFamily("Consolas")
         f_mono.setPointSizeF(8.5)
@@ -490,7 +492,7 @@ class TweaksTab(SubTab):
         it = self.tree.itemAt(pos)
         if not it or not it.data(0, IdRole):
             return
-        m = QMenu(self)
+        m = GlassMenu(self)
         m.addAction(t("tw_details")).triggered.connect(lambda: self.details(it))
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
@@ -1228,7 +1230,7 @@ class AppsTab(SubTab):
         it = self.tree.itemAt(pos)
         if not it or not it.data(0, IdRole):
             return
-        m = QMenu(self)
+        m = GlassMenu(self)
         link = it.data(1, IdRole)
         a = m.addAction(t("tw_homepage"))
         a.setEnabled(bool(link))
@@ -1300,7 +1302,7 @@ class AppxTab(SubTab):
         if not it:
             return
         url = actions.store_url(it.data(1, IdRole))
-        m = QMenu(self)
+        m = GlassMenu(self)
         a = m.addAction(t("tw_open_store"))
         a.setEnabled(bool(url))
         a.triggered.connect(lambda: _open_url(url))

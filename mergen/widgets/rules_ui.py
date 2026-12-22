@@ -1,11 +1,13 @@
 """Güç sekmesindeki "Kurallar" kartı ve kural düzenleme penceresi (motor: `mergen/rules.py`)."""
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
-                             QLineEdit, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+                             QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from .. import actions, rules
 from ..collect import power
 from ..i18n import t
+from .rows import GAP, SettingRow
 
 
 class RuleDialog(QDialog):
@@ -149,7 +151,7 @@ class RuleDialog(QDialog):
 
 
 class RulesCard(QWidget):
-    """Ana anahtar + kural listesi. `make_card` Güç sekmesinin kart yapıcısıdır."""
+    """Ana anahtar + kural listesi. `make_card` Güç sayfasının bölüm yapıcısıdır."""
 
     def __init__(self, make_card, vendor=None):
         super().__init__()
@@ -171,7 +173,7 @@ class RulesCard(QWidget):
         note.setWordWrap(True)
         v.addWidget(note)
         self.list = QVBoxLayout()
-        self.list.setSpacing(4)
+        self.list.setSpacing(GAP)
         v.addLayout(self.list)
         self.rebuild()
         eng = rules.engine(create=False)
@@ -195,22 +197,12 @@ class RulesCard(QWidget):
         eng = rules.engine(create=False)
         active = set(eng.active_ids()) if eng is not None and rules.prefs.get("rules_on") else set()
         if not rs:
-            lab = QLabel(t("rule_none"))
-            lab.setObjectName("Secondary")
-            self.list.addWidget(lab)
+            self.list.addWidget(SettingRow("tune", t("rule_none")))
             return
         for r in rs:
-            row = QWidget()
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 0, 0, 0)
-            cb = QCheckBox(r.get("name") or rules.describe(r, self.vendor)[0])
-            cb.setChecked(bool(r.get("enabled")))
-            cb.toggled.connect(lambda on, rid=r["id"]: self._enable(rid, on))
-            h.addWidget(cb)
             cond, acts = rules.describe(r, self.vendor)
-            lab = QLabel(f"{cond} → {', '.join(acts)}")
-            lab.setObjectName("Secondary")
-            h.addWidget(lab, 1)
+            row = SettingRow("tune", r.get("name") or cond, f"{cond} → {', '.join(acts)}")
+            h = row.right
             if r["id"] in active:
                 b = QLabel(t("rule_active"))
                 b.setObjectName("Badge")
@@ -218,11 +210,16 @@ class RulesCard(QWidget):
             more = QPushButton("•••")
             more.setObjectName("Pill")
             more.clicked.connect(lambda _c=False, rr=r, w=more: self._menu(rr, w))
+            cb = QCheckBox()
+            cb.setAccessibleName(r.get("name") or cond)
+            cb.setChecked(bool(r.get("enabled")))
+            cb.toggled.connect(lambda on, rid=r["id"]: self._enable(rid, on))
+            h.addWidget(cb)
             h.addWidget(more)
             self.list.addWidget(row)
 
     def _menu(self, r, w):
-        m = QMenu(self)
+        m = GlassMenu(self)
         m.addAction(t("rule_edit")).triggered.connect(lambda: self.edit(r))
         m.addAction(t("rule_run_now")).triggered.connect(lambda: self.run_now(r))
         m.addSeparator()

@@ -13,10 +13,11 @@ import winreg
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy,
+from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                              QVBoxLayout, QWidget)
 
 from ..collect.fmt import human_bytes
+from ..glass import GlassMenu
 from ..config import prefs
 from ..i18n import is_tr, t
 from ..monitor import monitor
@@ -911,7 +912,7 @@ class PerformancePage(Page):
         return t("sec_n", n=w) if w < 120 else t("min_n", n=w // 60) if w < 3600 else t("hour_n", n=w // 3600)
 
     def view_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         for k, _d in VIEW_OPTS:
             a = m.addAction(t(k + "_opt"))
             a.setCheckable(True)
@@ -944,7 +945,7 @@ class PerformancePage(Page):
         self.redraw()
 
     def window_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         for w in WINDOWS:
             a = m.addAction(self._window_text(w))
             a.setCheckable(True)

@@ -1,3 +1,3 @@
 """mergen — tamga ailesinin sistem bilgisi, donanım izleme ve görev yöneticisi uygulaması."""
-__version__ = "5.0"
+__version__ = "5.1"
 REPO = "yigitozsoy/mergen_sistem"

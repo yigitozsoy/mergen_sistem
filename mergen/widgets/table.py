@@ -4,8 +4,9 @@ Sütunlar Col ile tanımlanır; görünürlük ve sıralama tercihlerde tablo ad
 Rozet sütunları (badge=True) gri hap olarak çizilir (sorunlu sürücü, devre dışı başlangıç öğesi vb.)."""
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QRect, QRectF, QSortFilterProxyModel, Qt, pyqtSignal
 from PyQt6.QtGui import QCursor, QPainter
-from PyQt6.QtWidgets import QAbstractItemView, QMenu, QStyle, QStyledItemDelegate, QTreeView
+from PyQt6.QtWidgets import QAbstractItemView, QStyle, QStyledItemDelegate, QTreeView
 
+from ..glass import GlassMenu
 from ..config import prefs
 from ..i18n import t
 from ..theme import qcolor
@@ -367,7 +368,7 @@ class DataTable(QTreeView):
 
     # ---- sütunlar
     def columns_menu(self, parent):
-        m = QMenu(t("columns"), parent)
+        m = GlassMenu(t("columns"), parent)
         for i, c in enumerate(self.cols):
             if i == 0:
                 continue

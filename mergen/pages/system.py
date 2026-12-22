@@ -1,8 +1,8 @@
 """Sekme 1 — Sistem bilgisi (dxdiag gibi, salt okunur).
 
-Üstte tek ekranlık Özet (collect/sysummary.py), altında bölüm kutucukları (ad + tek satır özet). Kutucuğa tıklayınca
-bölümün kartı o sıranın hemen altında açılır (açık kartlar system_expanded tercihinde). Arama yapılırken kutucuklar
-gizlenir, eşleşen satırları olan kartlar alt alta görünür.
+Üstte tek ekranlık Özet (collect/sysummary.py), altında Windows Ayarları gibi düz bölüm satırları (ad + sağda tek
+değer). Satıra tıklayınca bölümün kartı satıra bitişik açılır (açık kartlar system_expanded tercihinde). Arama
+yapılırken satırlar gizlenir, eşleşen kartlar alt alta görünür.
 
 Açılışta önbellekten (cache/system.json) hemen gösterir, arka planda (ayrı iş parçacığı) WMI / DXGI'dan tazeler;
 bölümler geldikçe kartlar güncellenir. Kişisel bilgiler (seri no, MAC, IP…) varsayılan gizli: satıra tıklayınca ya
@@ -13,13 +13,15 @@ import threading
 
 from PyQt6.QtCore import QObject, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QGuiApplication
-from PyQt6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+from PyQt6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                              QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
+from ..glass import GlassMenu
 from ..collect import fmt, report
 from ..config import CACHE_DIR, log_error, prefs, read_json, write_json
 from ..i18n import t
 from ..widgets import IconButton, IconLabel
+from ..widgets.rows import GAP, ElideLabel
 from .base import Page
 
 CACHE_FILE = os.path.join(CACHE_DIR, "system.json")
@@ -114,31 +116,9 @@ def headline(sid, data):
     return ""
 
 
-class ElideLabel(QLabel):
-    """Tek satır; sığmayan metin "…" ile kısalır (tamamı ipucunda)."""
-
-    def __init__(self, name):
-        super().__init__()
-        self._full = ""
-        self.setObjectName(name)
-        self.setMinimumWidth(40)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-
-    def set_full(self, text):
-        self._full = text or ""
-        self.setToolTip(self._full)
-        self._elide()
-
-    def _elide(self):
-        self.setText(self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(20, self.width())))
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        self._elide()
-
-
 class Tile(QFrame):
-    """Kapalı bölüm: simge + ad + tek satır özet. Tıklayınca ayrıntı kartı hemen altında açılır."""
+    """Bölüm satırı (Windows Ayarları gibi): simge + ad, sağda tek değer özeti. Tıklayınca ayrıntı kartı satıra
+    bitişik açılır; açıkken Kopyala da görünür."""
 
     def __init__(self, sid, page):
         super().__init__()
@@ -147,19 +127,20 @@ class Tile(QFrame):
         self.setObjectName("SecTile")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(64)
+        self.setFixedHeight(48)
         h = QHBoxLayout(self)
-        h.setContentsMargins(14, 8, 10, 8)
-        h.setSpacing(12)
+        h.setContentsMargins(16, 4, 14, 4)
+        h.setSpacing(14)
         h.addWidget(IconLabel(SECTION_ICONS.get(sid, "info"), 20, "text"), 0, Qt.AlignmentFlag.AlignVCenter)
-        v = QVBoxLayout()
-        v.setSpacing(1)
         self.title = QLabel(t("sec_" + sid))
-        self.title.setObjectName("TileTitle")
-        v.addWidget(self.title)
+        self.title.setObjectName("RowName")
+        h.addWidget(self.title)
         self.sub = ElideLabel("Secondary")
-        v.addWidget(self.sub)
-        h.addLayout(v, 1)
+        self.sub.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        h.addWidget(self.sub, 1)
+        self.btn_copy = IconButton("copy", t("copy"), 32, 18)
+        self.btn_copy.clicked.connect(lambda _c=False: self.page.cards[self.sid].copy())
+        h.addWidget(self.btn_copy)
         self.chev_down = IconLabel("expand_more", 18, "text3")
         self.chev_up = IconLabel("expand_less", 18, "text2")
         h.addWidget(self.chev_down, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -173,6 +154,7 @@ class Tile(QFrame):
         self.setProperty("open", bool(on))
         self.chev_down.setVisible(not on)
         self.chev_up.setVisible(bool(on))
+        self.btn_copy.setVisible(bool(on))
         self.style().unpolish(self)
         self.style().polish(self)
 
@@ -198,7 +180,9 @@ class Card(QFrame):
         v = QVBoxLayout(self)
         v.setContentsMargins(18, 10, 10, 14)
         v.setSpacing(2)
-        head = QHBoxLayout()
+        self.head = QWidget()
+        head = QHBoxLayout(self.head)
+        head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(4)
         head.addWidget(IconLabel(SECTION_ICONS.get(sid, "info"), 20, "text"))
         head.addSpacing(4)
@@ -209,11 +193,7 @@ class Card(QFrame):
         self.btn_copy = IconButton("copy", t("copy"), 32, 18)
         self.btn_copy.clicked.connect(self.copy)
         head.addWidget(self.btn_copy)
-        self.btn_close = IconButton("expand_less", t("sys_less"), 32, 20)
-        self.btn_close.clicked.connect(lambda _c=False: self.set_expanded(False))
-        self.btn_close.setVisible(self.closable)
-        head.addWidget(self.btn_close)
-        v.addLayout(head)
+        v.addWidget(self.head)
         self.body = QWidget()
         self.body_lay = QVBoxLayout(self.body)
         self.body_lay.setContentsMargins(0, 2, 0, 0)
@@ -336,7 +316,13 @@ class Card(QFrame):
         """Arama yokken her şey görünür (kart açıksa). Aramada kart en az bir eşleşme içeriyorsa görünür kalır;
         bölüm adı eşleşirse hepsi görünür."""
         q = _fold(text.strip())
-        self.btn_close.setVisible(self.closable and not q)
+        attached = self.closable and not q
+        self.head.setVisible(not attached)
+        self.layout().setContentsMargins(50 if attached else 18, 10, 16 if attached else 10, 14)
+        if self.property("attached") != attached:
+            self.setProperty("attached", attached)
+            self.style().unpolish(self)
+            self.style().polish(self)
         if not q or q in _fold(self.title.text()):
             for head, _g, items, grid_w in self.blocks:
                 if head:
@@ -542,9 +528,8 @@ class CardColumns(QWidget):
 
 
 class TileGrid(QWidget):
-    """Bölüm kutucukları ızgarası (genişliğe göre 2–4 sütun). Açık bölümün kartı, kutucuğunun bulunduğu sıranın hemen
-    altında tam genişlikte durur; kutucuklar yer değiştirmez. Arama yapılırken kutucuklar gizlenir, eşleşen kartlar
-    alt alta görünür."""
+    """Bölüm satırları alt alta; açık bölümün kartı satırına bitişik durur. Arama yapılırken satırlar gizlenir,
+    eşleşen kartlar alt alta görünür."""
 
     def __init__(self, page):
         super().__init__()
@@ -552,10 +537,9 @@ class TileGrid(QWidget):
         self.tiles = {}
         self.cards = {}
         self.order = []
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(10)
-        self.grid.setVerticalSpacing(10)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.lay.setSpacing(0)
         self._key = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -569,9 +553,6 @@ class TileGrid(QWidget):
             w.hide()
         self.relayout(force=True)
 
-    def cols(self):
-        return max(2, min(4, self.width() // 270)) if self.width() > 0 else 3
-
     def schedule(self):
         self._timer.start()
 
@@ -580,42 +561,24 @@ class TileGrid(QWidget):
         sids = [s for s in self.order if self.cards[s].data is not None or not searching]
         if searching:
             sids = [s for s in sids if self.cards[s].wanted]
-        n = self.cols()
-        key = (n, searching, tuple(sids), tuple(s for s in sids if self.cards[s].expanded))
+        key = (searching, tuple(sids), tuple(s for s in sids if self.cards[s].expanded))
         if not force and key == self._key:
             return
         self._key = key
-        while self.grid.count():
-            self.grid.takeAt(0)
+        while self.lay.count():
+            self.lay.takeAt(0)
         for w in list(self.tiles.values()) + list(self.cards.values()):
             w.hide()
-        row = 0
-        if searching:
-            for s in sids:
-                self.grid.addWidget(self.cards[s], row, 0, 1, n)
+        for i, s in enumerate(sids):
+            if i:
+                self.lay.addSpacing(10 if searching else GAP)
+            if not searching:
+                self.tiles[s].set_open(self.cards[s].expanded)
+                self.lay.addWidget(self.tiles[s])
+                self.tiles[s].show()
+            if searching or self.cards[s].expanded:
+                self.lay.addWidget(self.cards[s])
                 self.cards[s].show()
-                row += 1
-        else:
-            for i in range(0, len(sids), n):
-                chunk = sids[i:i + n]
-                for j, s in enumerate(chunk):
-                    tl = self.tiles[s]
-                    tl.set_open(self.cards[s].expanded)
-                    self.grid.addWidget(tl, row, j)
-                    tl.show()
-                row += 1
-                for s in chunk:
-                    if self.cards[s].expanded:
-                        self.grid.addWidget(self.cards[s], row, 0, 1, n)
-                        self.cards[s].show()
-                        row += 1
-        for c in range(4):
-            self.grid.setColumnStretch(c, 1 if c < n else 0)
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        if self.cols() != (self._key[0] if self._key else 0):
-            self.schedule()
 
 
 class SystemPage(Page):
@@ -711,7 +674,7 @@ class SystemPage(Page):
 
         def go():
             y = card.mapTo(self.scroll.widget(), QPoint(0, 0)).y()
-            self.scroll.verticalScrollBar().setValue(max(0, y - 80))
+            self.scroll.verticalScrollBar().setValue(max(0, y - 60))
         QTimer.singleShot(0, go)
 
     def on_card_toggled(self, card):
@@ -722,7 +685,7 @@ class SystemPage(Page):
                 y = card.mapTo(self.scroll.widget(), QPoint(0, 0)).y()
                 view = self.scroll.viewport().height()
                 if not bar.value() <= y <= bar.value() + view - 160:
-                    bar.setValue(max(0, y - 80))           # kutucuk sırası da görünür kalsın
+                    bar.setValue(max(0, y - 60))           # bölüm satırı da görünür kalsın
             QTimer.singleShot(0, go)
 
     def remember_expanded(self, sid, on):
@@ -888,7 +851,7 @@ class SystemPage(Page):
 
     # ------------------------------------------------------------------ dışa aktarım
     def show_export_menu(self):
-        m = QMenu(self)
+        m = GlassMenu(self)
         for kind in ("txt", "html", "json"):
             m.addAction(t("export_" + kind)).triggered.connect(lambda _c=False, k=kind: self.export(k))
         m.addSeparator()
